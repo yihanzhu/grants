@@ -161,8 +161,11 @@ func TestTrustFirstSessionIgnoresTrustedChild(t *testing.T) {
 	m := newMiniHome(t, "")
 	parent := filepath.Join(m.work, "parent")
 	child := filepath.Join(parent, "child")
-	if err := os.MkdirAll(child, 0o755); err != nil {
-		t.Fatal(err)
+	// parent is a repository, so a session in parent/other uses its trust entry.
+	for _, d := range []string{child, filepath.Join(parent, ".git")} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
 	writeFile(t, m.cfg, trustToml(parent, child))
 	m.session(t, "child", (&rollout{}).meta(at(3, 10, 0), child, "cli").worldState(at(3, 10, 1)))

@@ -3,7 +3,9 @@ package cli
 import (
 	"flag"
 	"fmt"
+	"github.com/yihanzhu/grants/internal/fsx"
 	"io"
+	"path/filepath"
 	"strings"
 
 	"github.com/yihanzhu/grants/internal/core"
@@ -217,6 +219,9 @@ func statusText(g model.Grant) string {
 func appliesText(g model.Grant, home string) string {
 	var base string
 	switch {
+	case g.Kind == model.KindTrust && g.Agent == model.Codex && !fsx.Exists(filepath.Join(g.Value, ".git")):
+		// Codex looks up the starting folder, project root and repo root only.
+		base = "sessions started in " + tilde(g.Value, home)
 	case g.Kind == model.KindTrust:
 		base = tilde(g.Value, home) + " and everything inside it"
 	case g.Project != "":

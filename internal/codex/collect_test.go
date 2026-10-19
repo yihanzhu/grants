@@ -38,7 +38,8 @@ func newFixture(t *testing.T) *fixture {
 	f.vault = filepath.Join(tmp, "work", "vault")
 	f.dated = filepath.Join(tmp, "work", "2026-03-12", "proj")
 	f.removed = filepath.Join(tmp, "work", "removed")
-	for _, d := range []string{f.app, f.vault, f.dated, home} {
+	// dated is a repository, so sessions in its subfolders use its trust entry.
+	for _, d := range []string{f.app, f.vault, filepath.Join(f.dated, ".git"), home} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}

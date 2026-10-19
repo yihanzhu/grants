@@ -72,6 +72,7 @@ type collector struct {
 	cfgBad   bool            // config.toml could not be read or parsed
 	rulesBad bool            // a rules file or folder (other than a blocked project folder) could not be read
 	trustSet map[string]bool // every folder the config or a backup trusts
+	gitDirs  map[string]bool // memo for hasGit
 	backups  []backupData
 	files    []ruleFile
 	blocked  []string // trusted folders whose rules folder macOS would not let us read
@@ -689,7 +690,7 @@ func (c *collector) dateTrust(g *model.Grant, active bool) {
 	var last time.Time
 	for i := range c.sessions {
 		s := &c.sessions[i]
-		if !fsx.Within(s.F.Cwd, path) {
+		if !c.usesTrust(s.F.Cwd, path) {
 			continue
 		}
 		if s.F.Source != "subagent" {
@@ -697,9 +698,6 @@ func (c *collector) dateTrust(g *model.Grant, active bool) {
 		}
 		if t := lastTime(s.F); t.After(last) {
 			last = t
-		}
-		if ownedBelow(s.F.Cwd, path, c.trustSet) {
-			continue // trust on a parent does not start with a session in a trusted child
 		}
 		if !s.F.Start.IsZero() && (first == nil || s.F.Start.Before(first.F.Start)) {
 			first = s
@@ -734,6 +732,43 @@ func lastTime(f RolloutFacts) time.Time {
 		return f.End
 	}
 	return f.Start
+}
+
+// usesTrust reports whether a Codex session started in cwd takes its trust decision
+// from the entry for dir. Codex looks up the exact folder, then the project root (the
+// nearest folder with .git, else the starting folder itself), then the git repo root.
+// So an entry for a folder without .git covers only sessions started in that folder,
+// and an entry for a repository covers its subfolders but not repositories nested in it.
+func (c *collector) usesTrust(cwd, dir string) bool {
+	if cwd == "" || dir == "" {
+		return false
+	}
+	cwd, dir = filepath.Clean(cwd), filepath.Clean(dir)
+	if cwd == dir {
+		return true
+	}
+	if !fsx.Within(cwd, dir) || ownedBelow(cwd, dir, c.trustSet) || !c.hasGit(dir) {
+		return false
+	}
+	for q := cwd; q != dir; q = filepath.Dir(q) {
+		if c.hasGit(q) {
+			return false // a nested repository is its own project root
+		}
+	}
+	return true
+}
+
+// hasGit reports whether dir holds a .git folder or file, remembering the answer.
+func (c *collector) hasGit(dir string) bool {
+	if v, ok := c.gitDirs[dir]; ok {
+		return v
+	}
+	if c.gitDirs == nil {
+		c.gitDirs = map[string]bool{}
+	}
+	v := fsx.Exists(filepath.Join(dir, ".git"))
+	c.gitDirs[dir] = v
+	return v
 }
 
 // ownedBelow reports whether a trusted folder lies between p and dir, dir excluded.
