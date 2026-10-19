@@ -474,12 +474,12 @@ func TestAssessBroadTrust(t *testing.T) {
 	}
 	cx := trust(model.Codex)
 	AssessBroadTrust(cx, 3)
-	if cx.Risk.Level != model.RiskHigh || len(cx.Risk.Reasons) != 1 || cx.Risk.Reasons[0] != "every project inside inherits trust (3 projects)" {
+	if cx.Risk.Level != model.RiskHigh || len(cx.Risk.Reasons) != 1 || cx.Risk.Reasons[0] != "a session started here can edit all 3 projects inside" {
 		t.Errorf("codex: %+v", cx.Risk)
 	}
 	cl := trust(model.ClaudeCode)
 	AssessBroadTrust(cl, 5)
-	if cl.Risk.Level != model.RiskMedium || len(cl.Risk.Reasons) != 1 || cl.Risk.Reasons[0] != "folders inside it share this trust (5 projects)" {
+	if cl.Risk.Level != model.RiskMedium || len(cl.Risk.Reasons) != 1 || cl.Risk.Reasons[0] != "a session started here can read all 5 projects inside" {
 		t.Errorf("claude: %+v", cl.Risk)
 	}
 

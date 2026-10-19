@@ -50,7 +50,7 @@ A grant is flagged `unused` when its use is measurable, history covers the whole
 
 Each grant gets `high`, `medium` or `low` with reasons, plus flags:
 
-A trusted folder that holds three or more known projects is broad. A project is another trusted folder of either agent inside it, or a git repository directly inside it. A trusted folder under a hidden folder, such as an agent worktree in `.claude/worktrees`, counts as the folder that holds it; hidden git folders directly inside do not count. A broad Codex folder is `high` (every project inside inherits the trust). A broad Claude Code folder is at least `medium` (folders inside it share the trust). Core counts the projects after it has the whole grant list.
+A trusted folder that holds three or more known projects is broad. A project is another trusted folder of either agent inside it, or a git repository directly inside it. A trusted folder under a hidden folder, such as an agent worktree in `.claude/worktrees`, counts as the folder that holds it; hidden git folders directly inside do not count. Trust does not pass down to a repository inside: both agents look up the exact folder, its project root and its repo root. A session started in a broad folder still works on every project below it. A broad Codex folder is `high` (a session started there can edit every project inside without asking). A broad Claude Code folder is at least `medium` (a session started there can read every project inside). Core counts the projects after it has the whole grant list.
 
 Flags:
 

@@ -50,10 +50,10 @@ func TestBroadTrustCountsTrustedAndGitFolders(t *testing.T) {
 		trustGrant(model.Codex, "/w/x/b"),
 	}
 	markBroadTrust(grants, exists, subdirs)
-	if g := grants[0]; g.Risk.Level != model.RiskHigh || g.Risk.Reasons[0] != "every project inside inherits trust (3 projects)" {
+	if g := grants[0]; g.Risk.Level != model.RiskHigh || g.Risk.Reasons[0] != "a session started here can edit all 3 projects inside" {
 		t.Errorf("codex /w: %+v", g.Risk)
 	}
-	if g := grants[1]; g.Risk.Level != model.RiskMedium || g.Risk.Reasons[0] != "folders inside it share this trust (3 projects)" {
+	if g := grants[1]; g.Risk.Level != model.RiskMedium || g.Risk.Reasons[0] != "a session started here can read all 3 projects inside" {
 		t.Errorf("claude /w: %+v", g.Risk)
 	}
 	for _, g := range grants[2:] {
@@ -109,7 +109,7 @@ func TestBroadTrustOnDisk(t *testing.T) {
 		t.Fatal(err)
 	}
 	g := byValue(t, res.Grants, root)
-	if g.Risk.Level != model.RiskHigh || !strings.Contains(strings.Join(g.Risk.Reasons, ";"), "(4 projects)") {
+	if g.Risk.Level != model.RiskHigh || !strings.Contains(strings.Join(g.Risk.Reasons, ";"), "all 4 projects inside") {
 		t.Errorf("risk = %+v, want high with 4 projects", g.Risk)
 	}
 	if got := listSubdirs(filepath.Join(root, "missing")); got != nil {
