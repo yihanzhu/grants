@@ -79,7 +79,7 @@ func (c *collector) trustGrants() {
 		}
 		if active {
 			g.Location = model.Location{File: c.env.ClaudeJSON, Pointer: trustPointer(p), Line: c.trustLine(p)}
-			g.Revocable, g.RevokeNote = true, trustRevokeMsg
+			g.Revocable, g.RevokeNote = true, trustRevokeMsg+c.ancestorTrustNote(p)
 		} else {
 			c.markAbsent(&g, res)
 		}
@@ -198,4 +198,40 @@ func (c *collector) jsonBackups() []jsonBackup {
 		c.backups, c.backupsRead = claudeJSONBackups(c.env.ClaudeDir), true
 	}
 	return c.backups
+}
+
+// ancestorTrustNote warns when revoking the trust of dir would not stop Claude Code from
+// trusting it: with dir left out, the lookup of Claude Code still finds a trusted folder
+// (the repository root, a parent inside the repository, or a parent outside git). What
+// else turns off depends on where dir is. Outside git, the settings that need trust (project allow rules, hooks,
+// project MCP servers) are keyed by the folder itself: the allow rules and hooks turn off,
+// and the MCP servers need approval again unless the user settings approve them. Inside a
+// repository they are keyed by the repository root (the main checkout, for a linked
+// worktree), so none of them turns off.
+func (c *collector) ancestorTrustNote(dir string) string {
+	rest := make(map[string]bool, len(c.trusted))
+	for p := range c.trusted {
+		if p != dir {
+			rest[p] = true
+		}
+	}
+	key := trustKeyWith(dir, rest, c.probe)
+	if key == "" {
+		return ""
+	}
+	tail := " The project allow rules and hooks of this folder turn off. Its project MCP servers need approval again, unless your user settings approve them."
+	if root, _ := c.probe(dir); root != "" {
+		tail = " The project allow rules, hooks and project MCP servers belong to the repository root (the main checkout, for a linked worktree), so this revoke changes none of them."
+	}
+	return fmt.Sprintf(" Claude Code will still trust %s through %s while that folder stays trusted, so its trust dialog stays skipped.%s", c.homeRel(dir), c.homeRel(key), tail)
+}
+
+// homeRel writes a path under the home folder with a leading "~".
+func (c *collector) homeRel(p string) string {
+	if c.env.Home != "" {
+		if rel, err := filepath.Rel(c.env.Home, p); err == nil && filepath.IsLocal(rel) {
+			return filepath.Join("~", rel)
+		}
+	}
+	return p
 }

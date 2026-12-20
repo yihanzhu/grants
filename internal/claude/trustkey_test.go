@@ -390,3 +390,71 @@ func TestMainCheckoutDoesNotBlockOnAPipe(t *testing.T) {
 		t.Fatal("mainCheckout blocked on a pipe")
 	}
 }
+
+// Revoking a trust that Claude Code still finds through another trusted folder warns about
+// it. The lookup is the same as for a session: the repository root, then the parents, and
+// the walk ends at the repository root.
+func TestTrustRevokeWarnsWhenAnAncestorStillTrusts(t *testing.T) {
+	env := bareEnv(t)
+	root := filepath.Dir(env.Home)
+	mk := func(parts ...string) string {
+		p := filepath.Join(append([]string{root}, parts...)...)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	plain := mk("plain")                // not a repository
+	plainChild := mk("plain", "child")  // trusted too
+	mk("repo", ".git")                  //
+	repo := filepath.Join(root, "repo") // a repository root
+	repoSub := mk("repo", "sub")        // trusted too
+	above := mk("above")                // trusted, and above the repository below
+	inner := mk("above", "inner")       // a repository root under a trusted folder
+	mk("above", "inner", ".git")        //
+	alone := mk("alone")                // trusted, with no trusted ancestor
+	wt := mk("elsewhere", "wt")         // a linked worktree of repo, trusted too
+	linkWorktree(t, filepath.Join(repo, ".git"), "wt", wt)
+	trust := m{}
+	for _, d := range []string{plain, plainChild, repo, repoSub, above, inner, alone, wt} {
+		trust[d] = m{"hasTrustDialogAccepted": true}
+	}
+	writeFile(t, env.ClaudeJSON, js(m{"projects": trust}))
+	rep := Collect(env, scan.Options{})
+
+	note := func(dir string) string { return find(t, rep, model.KindTrust, model.ScopeUser, dir).RevokeNote }
+	const outside = " The project allow rules and hooks of this folder turn off. Its project MCP servers need approval again, unless your user settings approve them."
+	const inside = " The project allow rules, hooks and project MCP servers belong to the repository root (the main checkout, for a linked worktree), so this revoke changes none of them."
+	for _, tt := range []struct {
+		name, dir, through, tail string
+	}{
+		{"a trusted parent that is not a repository", plainChild, plain, outside},
+		{"a trusted repository root", repoSub, repo, inside},
+		{"a linked worktree whose main checkout is trusted", wt, repo, inside},
+	} {
+		n := note(tt.dir)
+		want := "Claude Code will still trust " + tt.dir + " through " + tt.through + " while that folder stays trusted"
+		if !strings.Contains(n, want) {
+			t.Errorf("%s: note = %q, want it to contain %q", tt.name, n, want)
+		}
+		if !strings.Contains(n, tt.tail) {
+			t.Errorf("%s: note = %q, want it to hold %q", tt.name, n, tt.tail)
+		}
+		if tt.tail == outside && strings.Contains(n, inside) || tt.tail == inside && strings.Contains(n, outside) {
+			t.Errorf("%s: the note holds the wrong case: %q", tt.name, n)
+		}
+		if !strings.Contains(n, trustRevokeMsg) {
+			t.Errorf("%s: the usual note is gone: %q", tt.name, n)
+		}
+	}
+	for _, tt := range []struct{ name, dir string }{
+		{"no trusted ancestor", alone},
+		{"the parent itself", plain},
+		{"a trusted folder above the repository root: the walk ends at the root", inner},
+		{"a repository root", repo},
+	} {
+		if n := note(tt.dir); n != trustRevokeMsg {
+			t.Errorf("%s: note = %q, want no warning", tt.name, n)
+		}
+	}
+}

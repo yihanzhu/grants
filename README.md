@@ -82,7 +82,7 @@ Dry run. Nothing was changed.
 | `grants list` | Table of grants. Flags: `--agent`, `--kind rule\|trust`, `--all`, `--risk`, `--flag`, `--json` |
 | `grants show <id>` | One grant with its evidence timeline. `--json` |
 | `grants log` | Granted, removed, revoked and undone, newest first. Grants with no known date follow in their own section. `--agent`, `--since`, `--all`, `--json` |
-| `grants revoke <id>...` | Remove grants. Selectors: `--dead` (points to a deleted path), `--one-off` (approved for a single URL or script), `--unused [days]` (no use in the window). They combine with each other and with ids. `--dry-run`, `--yes` |
+| `grants revoke <id>...` | Remove grants. Selectors: `--dead` (points to a deleted path), `--one-off` (approved for a single URL or script), `--unused [days]` (no use in the window). They combine with each other and with ids. `--dry-run`, `--yes`. Revoking Claude trust does not stop Claude Code from trusting a folder that a trusted parent or repository root still covers; the plan then says so |
 | `grants undo` | Restore the files changed by the latest revoke. `--force` |
 | `grants scan` | Read the history and show what it covers and how long it took |
 | `grants version` | Print the version |

@@ -287,7 +287,7 @@ func revokeText(g model.Grant) string {
 	}
 	text := "grants revoke " + g.ID
 	if g.RevokeNote != "" {
-		text += " (" + g.RevokeNote + ")"
+		text += " (" + clean(g.RevokeNote) + ")"
 	}
 	return text
 }

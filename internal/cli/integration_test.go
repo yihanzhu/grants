@@ -1186,3 +1186,70 @@ func TestUndatedCodexSessionsNameTheRightNote(t *testing.T) {
 	mustContain(t, scan, "hold commands with no timestamp")
 	mustNotContain(t, scan, "hold no commands that grants recognizes")
 }
+
+// A trust that a trusted parent still covers is revoked as asked, and the plan and the
+// result say that Claude Code keeps trusting the folder through the parent.
+func TestRevokeTrustWarnsAboutATrustedAncestor(t *testing.T) {
+	h := newHome(t)
+	sub := filepath.Join(h.app, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, h.claudeJSON, "{\n  \"firstStartTime\": \"2026-05-01T00:00:00Z\",\n  \"projects\": {\n    "+
+		jstr(h.app)+": {\n      \"hasTrustDialogAccepted\": true\n    },\n    "+
+		jstr(sub)+": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}\n")
+	id := h.id(t, ids(t), "claude-code", "trust", sub)
+
+	subTilde := "~" + strings.TrimPrefix(sub, h.home)
+	appTilde := "~" + strings.TrimPrefix(h.app, h.home)
+	warning := "will still trust " + subTilde + " through " + appTilde + " while that folder stays trusted"
+	_, shown, _ := run(t, "", "show", id)
+	mustContain(t, shown, warning)
+	_, out, _ := run(t, "", "revoke", id, "--dry-run")
+	mustContain(t, out, "set hasTrustDialogAccepted to false", warning)
+
+	old := stdinIsTerminal
+	stdinIsTerminal = func(io.Reader) bool { return true }
+	defer func() { stdinIsTerminal = old }()
+	code, out, errs := run(t, "", "revoke", id, "--yes")
+	if code != 0 {
+		t.Fatalf("revoke: code %d: %s", code, errs)
+	}
+	_, after, ok := strings.Cut(out, "Revoked")
+	if !ok || !strings.Contains(after, warning) {
+		t.Errorf("the result after the Revoked line has no warning:\n%s", out)
+	}
+	var cj struct {
+		Projects map[string]struct {
+			Trusted bool `json:"hasTrustDialogAccepted"`
+		} `json:"projects"`
+	}
+	doc, _ := os.ReadFile(h.claudeJSON)
+	if err := json.Unmarshal(doc, &cj); err != nil {
+		t.Fatal(err)
+	}
+	if cj.Projects[sub].Trusted || !cj.Projects[h.app].Trusted {
+		t.Errorf("want the child revoked and the parent still trusted:\n%s", doc)
+	}
+
+}
+
+// The note names a trusted parent as it is, but a control character in the path must not
+// reach the terminal through show.
+func TestShowCleansControlCharactersInTheTrustWarning(t *testing.T) {
+	h := newHome(t)
+	parent := filepath.Join(h.home, "par\x1b[31ment")
+	child := filepath.Join(parent, "child")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, h.claudeJSON, "{\n  \"firstStartTime\": \"2026-05-01T00:00:00Z\",\n  \"projects\": {\n    "+
+		jstr(parent)+": {\n      \"hasTrustDialogAccepted\": true\n    },\n    "+
+		jstr(child)+": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}\n")
+	id := h.id(t, ids(t), "claude-code", "trust", child)
+	_, shown, _ := run(t, "", "show", id)
+	mustContain(t, shown, "will still trust", `par\x1b[31ment`)
+	if strings.Contains(shown, "\x1b") {
+		t.Errorf("show printed a raw escape character:\n%q", shown)
+	}
+}

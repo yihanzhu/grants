@@ -62,6 +62,8 @@ Flags:
 
 Removes grants from the agent config files. grants shows the plan, then asks.
 Each file is backed up first. grants undo puts the files back.
+Revoking Claude trust does not stop Claude Code from trusting a folder that a trusted
+parent or repository root still covers. The plan and the result say so.
 
 A grant whose use is unknown is never picked by --unused. This includes a kind of rule
 when a history file written inside the window holds a call of that kind with no readable
