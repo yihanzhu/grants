@@ -5,7 +5,33 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/yihanzhu/grants/internal/model"
+	"github.com/yihanzhu/grants/internal/scan"
 )
+
+func writeTo(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// linkWorktree makes wt a linked worktree of the repository whose common git folder is
+// common (<main>/.git, or a bare repository), with the files git writes: the pointer in
+// the worktree, and commondir and the back pointer in <common>/worktrees/<id>.
+func linkWorktree(t *testing.T, common, id, wt string) string {
+	t.Helper()
+	admin := filepath.Join(common, "worktrees", id)
+	writeTo(t, filepath.Join(wt, ".git"), "gitdir: "+admin+"\n")
+	writeTo(t, filepath.Join(admin, "commondir"), "../..\n")
+	writeTo(t, filepath.Join(admin, "gitdir"), filepath.Join(wt, ".git")+"\n")
+	return admin
+}
 
 // TestTrustKeyFollowsClaudeCodeLookup pins the lookup that Claude Code makes at startup:
 // the canonical git root first, then a walk up to the nearest git root (or "/").
@@ -18,9 +44,8 @@ func TestTrustKeyFollowsClaudeCodeLookup(t *testing.T) {
 		}
 		return p
 	}
-	parent := mk("git")     // no .git: like ~/git
-	app := mk("git", "app") // a repository
-	mk("git", "app", ".git", "worktrees", "wt")
+	parent := mk("git")                  // no .git: like ~/git
+	app := mk("git", "app")              // a repository
 	src := mk("git", "app", "src")       //
 	vendor := mk("git", "app", "vendor") // a repository nested in app
 	mk("git", "app", "vendor", ".git")
@@ -31,16 +56,15 @@ func TestTrustKeyFollowsClaudeCodeLookup(t *testing.T) {
 	plain := mk("git", "plain")               // a plain folder trusted on its own
 	below := mk("git", "plain", "below", "x") //
 	wt := mk("elsewhere", "wt")               // a linked worktree of app
-	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(app, ".git", "worktrees", "wt")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	linkWorktree(t, filepath.Join(app, ".git"), "wt", wt)
 	wtSub := mk("elsewhere", "wt", "pkg")
 	lone := mk("lone") // a linked worktree whose main checkout has no entry; its own entry is trusted
-	if err := os.WriteFile(filepath.Join(lone, ".git"), []byte("gitdir: "+filepath.Join(root, "nowhere", ".git", "worktrees", "lone")+"\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	linkWorktree(t, filepath.Join(root, "nowhere", ".git"), "lone", lone)
+	bare := mk("bare", "proj.git") // a bare repository with a worktree beside it
+	bareWt := mk("bare", "main")
+	linkWorktree(t, bare, "main", bareWt)
 
-	trusted := map[string]bool{parent: true, app: true, plain: true, lone: true}
+	trusted := map[string]bool{parent: true, app: true, plain: true, lone: true, bare: true}
 	cases := []struct {
 		name, cwd, want string
 	}{
@@ -55,6 +79,7 @@ func TestTrustKeyFollowsClaudeCodeLookup(t *testing.T) {
 		{"a subfolder of a linked worktree", wtSub, app},
 		{"below a trusted folder that is not a repository", below, plain},
 		{"a worktree with an unknown main checkout uses its own entry", lone, lone},
+		{"a worktree of a bare repository is keyed on the bare repository", bareWt, bare},
 		{"outside every trusted folder", filepath.Join(root, "else"), ""},
 		{"no folder", "", ""},
 	}
@@ -65,10 +90,6 @@ func TestTrustKeyFollowsClaudeCodeLookup(t *testing.T) {
 		}
 	}
 
-	// An entry set to false is not in the set, and does not block a trusted parent.
-	if got := trustKey(notes, map[string]bool{parent: true}); got != parent {
-		t.Errorf("a false entry for notes blocked the parent: %q", got)
-	}
 	// The repository entry wins over a trusted folder inside the repository.
 	if got := trustKey(src, map[string]bool{app: true, src: true}); got != app {
 		t.Errorf("repo key lost to a child entry: %q", got)
@@ -139,58 +160,117 @@ func TestTrustForUsesTheCurrentEntriesAndTheGrantItself(t *testing.T) {
 	}
 }
 
-func TestMainCheckoutReadsOnlyLinkedWorktrees(t *testing.T) {
+func TestMainCheckoutFollowsClaudeCode(t *testing.T) {
 	root := t.TempDir()
-	cases := []struct{ name, content, want string }{
-		{"linked worktree", "gitdir: " + filepath.Join(root, "main", ".git", "worktrees", "wt") + "\n", filepath.Join(root, "main")},
-		{"main at the root of the file system", "gitdir: /.git/worktrees/wt\n", "/"},
-		{"submodule inside a worktree", "gitdir: " + filepath.Join(root, "main", ".git", "worktrees", "wt", "modules", "lib") + "\n", ""},
-		{"submodule", "gitdir: " + filepath.Join(root, "main", ".git", "modules", "lib") + "\n", ""},
-		{"relative", "gitdir: ../main/.git/worktrees/wt\n", filepath.Join(root, "main")},
-		{"not a pointer", "hello\n", ""},
+	main, bare := filepath.Join(root, "main"), filepath.Join(root, "proj.git")
+	n := 0
+	fresh := func() (wt string) {
+		n++
+		return filepath.Join(root, "wt", string(rune('a'+n)))
 	}
-	for i, tt := range cases {
-		dir := filepath.Join(root, "wt", string(rune('a'+i)))
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte(tt.content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		want := tt.want
-		if tt.name == "relative" {
-			want = filepath.Join(root, "wt", "main")
-		}
-		if got, _ := mainCheckout(dir); got != want {
-			t.Errorf("%s: mainCheckout = %q, want %q", tt.name, got, want)
+	check := func(name, wt, want string) {
+		t.Helper()
+		if got := mainCheckout(wt); got != want {
+			t.Errorf("%s: mainCheckout = %q, want %q", name, got, want)
 		}
 	}
+
+	wt := fresh()
+	linkWorktree(t, filepath.Join(main, ".git"), "wt", wt)
+	check("linked worktree", wt, main)
+
+	wt = fresh()
+	linkWorktree(t, bare, "wt", wt)
+	check("worktree of a bare repository", wt, bare)
+
+	wt = fresh()
+	linkWorktree(t, bare, "wt2", wt)
+	writeTo(t, filepath.Join(bare, ".git"), "x") // a folder that holds .git is not a bare repository
+	check("common folder that holds .git", wt, "")
+	os.Remove(filepath.Join(bare, ".git"))
+
+	wt = fresh()
+	admin := linkWorktree(t, filepath.Join(main, ".git"), "rel", wt)
+	writeTo(t, filepath.Join(wt, ".git"), "gitdir: "+mustRel(t, wt, admin)+"\n")
+	check("relative pointer", wt, main)
+
+	wt = fresh()
+	admin = linkWorktree(t, filepath.Join(main, ".git"), "nocommon", wt)
+	os.Remove(filepath.Join(admin, "commondir"))
+	check("no commondir", wt, "")
+
+	wt = fresh()
+	admin = linkWorktree(t, filepath.Join(main, ".git"), "wrongcommon", wt)
+	writeTo(t, filepath.Join(admin, "commondir"), "../../other\n")
+	check("commondir that does not match the gitdir", wt, "")
+
+	wt = fresh()
+	admin = linkWorktree(t, filepath.Join(main, ".git"), "stale", wt)
+	writeTo(t, filepath.Join(admin, "gitdir"), filepath.Join(root, "moved", ".git")+"\n")
+	check("stale back pointer", wt, "")
+
+	wt = fresh()
+	linkWorktree(t, filepath.Join(main, ".git"), "gone", wt)
+	os.Remove(filepath.Join(main, ".git", "worktrees", "gone", "gitdir"))
+	check("no back pointer", wt, "")
+
+	wt = fresh()
+	writeTo(t, filepath.Join(wt, ".git"), "gitdir: "+filepath.Join(main, ".git", "modules", "lib")+"\n")
+	check("submodule", wt, "")
+
+	wt = fresh()
+	writeTo(t, filepath.Join(wt, ".git"), "hello\n")
+	check("not a pointer", wt, "")
 }
 
-// When a .git probe fails for a reason other than "not there", the repository boundary
-// is unknown, so the session is credited to nobody.
-func TestTrustKeyStopsWhenAProbeIsDenied(t *testing.T) {
+func mustRel(t *testing.T, from, to string) string {
+	t.Helper()
+	r, err := filepath.Rel(from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
+}
+
+// When a .git probe fails for a reason other than "not there" (macOS privacy blocks
+// ~/Documents this way), Claude Code reads the level as "no .git here". The lookup then
+// walks up without a git bound and credits the nearest trusted folder.
+func TestTrustKeyWalksUpWhenAProbeIsDenied(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root can read everything")
 	}
 	root := t.TempDir()
-	parent, locked := filepath.Join(root, "git"), filepath.Join(root, "git", "locked")
-	deep := filepath.Join(locked, "src")
+	docs := filepath.Join(root, "Documents")
+	proj := filepath.Join(docs, "proj")
+	deep := filepath.Join(proj, "src")
 	if err := os.MkdirAll(deep, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chmod(locked, 0); err != nil {
+	if err := os.Chmod(docs, 0); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.Chmod(locked, 0o755) })
-	if got := trustKey(deep, map[string]bool{parent: true}); got != "" {
-		t.Errorf("trustKey = %q, want none", got)
+	t.Cleanup(func() { os.Chmod(docs, 0o755) })
+	if got := trustKey(deep, map[string]bool{docs: true}); got != docs {
+		t.Errorf("trustKey = %q, want the trusted parent %q", got, docs)
+	}
+	if got := trustKey(proj, map[string]bool{proj: true}); got != proj {
+		t.Errorf("trustKey = %q, want the folder itself %q", got, proj)
+	}
+
+	// The same through usage: a session in the trusted folder must count.
+	c := &collector{
+		trusted: map[string]bool{proj: true},
+		paths:   []string{"a"},
+		facts:   map[string]*TranscriptFacts{"a": {Cwd: proj, SessionID: "a", End: ts("2026-09-10T10:00:00Z")}},
+	}
+	if u := c.trustUsage(proj, time.Time{}); !u.Known || u.Count != 1 {
+		t.Errorf("usage = known %v, count %d; want a session counted", u.Known, u.Count)
 	}
 }
 
-// A worktree file that cannot be read, or that is cut off, leaves the main checkout
-// unknown, so nothing is credited.
-func TestTrustKeyStopsOnAnUnreadableWorktreeFile(t *testing.T) {
+// A worktree file that cannot be read, or that is cut off, is not a worktree pointer for
+// Claude Code either: the folder is its own root.
+func TestTrustKeyUsesTheFolderForAnUnreadableWorktreeFile(t *testing.T) {
 	root := t.TempDir()
 	wt := filepath.Join(root, "git", "wt")
 	if err := os.MkdirAll(wt, 0o755); err != nil {
@@ -201,8 +281,8 @@ func TestTrustKeyStopsOnAnUnreadableWorktreeFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte(long), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got := trustKey(wt, trusted); got != "" {
-		t.Errorf("a cut-off pointer was read as a worktree: %q", got)
+	if got := trustKey(wt, trusted); got != wt {
+		t.Errorf("a cut-off pointer: %q, want the folder %q", got, wt)
 	}
 	if os.Geteuid() != 0 {
 		if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: x"), 0o644); err != nil {
@@ -211,9 +291,44 @@ func TestTrustKeyStopsOnAnUnreadableWorktreeFile(t *testing.T) {
 		if err := os.Chmod(filepath.Join(wt, ".git"), 0); err != nil {
 			t.Fatal(err)
 		}
-		if got := trustKey(wt, trusted); got != "" {
-			t.Errorf("an unreadable worktree file was credited: %q", got)
+		if got := trustKey(wt, trusted); got != wt {
+			t.Errorf("an unreadable worktree file: %q, want the folder %q", got, wt)
 		}
+	}
+}
+
+// Only the entries true now count for the lookup of a session's folder. An entry set to
+// false (Claude Code writes many) does not take sessions from a trusted parent, and a
+// folder that only an old backup trusted does not either.
+func TestCollectTrustLookupUsesOnlyCurrentTrueEntries(t *testing.T) {
+	env := bareEnv(t)
+	parent := "/work/proj"
+	notes, kept := parent+"/notes", parent+"/kept"
+	writeFile(t, env.ClaudeJSON, js(m{"projects": m{
+		parent: m{"hasTrustDialogAccepted": true},
+		notes:  m{"hasTrustDialogAccepted": false},
+	}}))
+	writeFile(t, filepath.Join(env.ClaudeDir, "backups", ".claude.json.backup.1790000000000"), js(m{"projects": m{
+		parent: m{"hasTrustDialogAccepted": true},
+		kept:   m{"hasTrustDialogAccepted": true}, // trusted in the backup only
+	}}))
+	writeFile(t, transcript(env, "s1"), lines(toolUseLine("2026-09-01T10:00:00Z", notes, "s1", "u1", "t1", "Bash", m{"command": "ls"})))
+	writeFile(t, transcript(env, "s2"), lines(toolUseLine("2026-09-02T10:00:00Z", kept, "s2", "u2", "t2", "Bash", m{"command": "ls"})))
+	writeFile(t, transcript(env, "s3"), lines(toolUseLine("2026-09-10T10:00:00Z", parent, "s3", "u3", "t3", "Bash", m{"command": "ls"})))
+	rep := Collect(env, scan.Options{})
+
+	p := find(t, rep, model.KindTrust, model.ScopeUser, parent)
+	if p.Usage.Count != 3 {
+		t.Errorf("parent usage = %d sessions, want 3 (its own, notes and the backup-only folder)", p.Usage.Count)
+	}
+	sameTime(t, "parent before", p.Granted.Before, ts("2026-09-01T10:00:00Z"))
+	for _, g := range rep.Grants {
+		if g.Kind == model.KindTrust && g.Value == notes {
+			t.Errorf("an entry set to false is listed as a trust grant: %+v", g)
+		}
+	}
+	if k := find(t, rep, model.KindTrust, model.ScopeUser, kept); k.Usage.Count != 1 {
+		t.Errorf("backup-only folder usage = %d, want its own session only", k.Usage.Count)
 	}
 }
 

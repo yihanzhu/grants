@@ -16,7 +16,7 @@ import (
 //
 //  1. The key K is the canonical git root of cwd: the nearest ancestor (or cwd itself)
 //     that holds .git. For a linked worktree, whose .git is a file that points into
-//     <main>/.git/worktrees/, K is the main checkout. Outside git, K is cwd. If K is
+//     <main>/.git/worktrees/, K is the main checkout, or the bare repository. Outside git, K is cwd. If K is
 //     trusted, that entry is used.
 //  2. Otherwise Claude Code walks from cwd up through each parent and uses the first
 //     folder that is trusted. The walk ends after the nearest git root, or at "/" when
@@ -29,6 +29,11 @@ import (
 // the search for .git starts at cwd and goes up, so a deleted subfolder of a live
 // repository still belongs to that repository. When the repository is gone too, the
 // session counts as outside git.
+//
+// Two limits are known. A session folder is not resolved through symlinks: Claude Code
+// records the real path, and so does this lookup. A deleted linked worktree that lived
+// outside its repository is credited to a trusted parent folder, and the past sessions of
+// a trusted folder whose entry was revoked go to the trusted folder above it.
 func trustKey(cwd string, trusted map[string]bool) string {
 	return trustKeyWith(cwd, trusted, repoRoot)
 }
@@ -41,7 +46,11 @@ func trustKeyWith(cwd string, trusted map[string]bool, probe func(dir string) (r
 	cwd = filepath.Clean(cwd)
 	root, linked, ok := probe(cwd)
 	if !ok {
-		return "" // a .git probe failed for a reason other than "not there": say nothing
+		// A .git probe failed for a reason other than "not there" (for example, macOS
+		// privacy blocks ~/Documents). Claude Code reads such a level as "no .git here",
+		// so the repository key is skipped and the walk has no git bound. That credits the
+		// nearest trusted folder at or above cwd, which errs toward "used".
+		root, linked = "", ""
 	}
 	key := cwd
 	if root != "" {
@@ -79,10 +88,7 @@ func repoRoot(dir string) (root, linked string, ok bool) {
 		switch {
 		case err == nil:
 			if info.Mode().IsRegular() {
-				var found bool
-				if linked, found = mainCheckout(q); !found {
-					return "", "", false // a worktree file that cannot be read: the main checkout is unknown
-				}
+				linked = mainCheckout(q)
 			}
 			return q, linked, true
 		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
@@ -96,35 +102,78 @@ func repoRoot(dir string) (root, linked string, ok bool) {
 	}
 }
 
-// mainCheckout reads the .git file of a linked worktree at dir ("gitdir: <path>") and
-// returns the main checkout, or "" when the file does not point into <main>/.git/worktrees/.
-func mainCheckout(dir string) (main string, ok bool) {
-	f, err := os.Open(filepath.Join(dir, ".git"))
-	if err != nil {
-		return "", false
+// mainCheckout follows the same steps as Claude Code for a folder whose .git is a file.
+// It returns the folder that holds the trust entry for a linked worktree: the main
+// checkout, or the bare repository. It returns "" when the folder is its own root: the file
+// is not a worktree pointer, or one of the checks fails (no commondir, a gitdir that is not
+// <common>/worktrees/<id>, or a back pointer that does not name this folder's .git).
+func mainCheckout(dir string) string {
+	data, ok := readSmall(filepath.Join(dir, ".git"))
+	if !ok {
+		return ""
 	}
-	defer f.Close()
-	const limit = 4096 // a gitdir pointer is one short line
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
-	if err != nil || len(data) > limit {
-		return "", false
-	}
-	gitdir, found := strings.CutPrefix(strings.TrimSpace(string(data)), "gitdir:")
+	gitdir, found := strings.CutPrefix(strings.TrimSpace(data), "gitdir:")
 	if !found {
-		return "", true // not a worktree pointer (a plain file): the folder is its own root
+		return ""
 	}
 	gitdir = strings.TrimSpace(gitdir)
 	if !filepath.IsAbs(gitdir) {
 		gitdir = filepath.Join(dir, gitdir)
 	}
-	// A linked worktree's gitdir is exactly <main>/.git/worktrees/<id>.
 	gitdir = filepath.Clean(gitdir)
-	wts := filepath.Dir(gitdir)
-	dotgit := filepath.Dir(wts)
-	if filepath.Base(wts) != "worktrees" || filepath.Base(dotgit) != ".git" {
-		return "", true // a submodule or another kind of pointer: the folder is its own root
+	rel, ok := readSmall(filepath.Join(gitdir, "commondir"))
+	if !ok {
+		return ""
 	}
-	return filepath.Dir(dotgit), true
+	rel = strings.TrimSpace(rel)
+	common := filepath.Clean(rel)
+	if !filepath.IsAbs(common) {
+		common = filepath.Join(gitdir, common)
+	}
+	if realPath(filepath.Dir(gitdir)) != realPath(filepath.Join(common, "worktrees")) {
+		return ""
+	}
+	back, ok := readSmall(filepath.Join(gitdir, "gitdir"))
+	if !ok {
+		return ""
+	}
+	back = strings.TrimSpace(back)
+	if !filepath.IsAbs(back) {
+		back = filepath.Join(gitdir, back)
+	}
+	if realPath(back) != realPath(filepath.Join(dir, ".git")) {
+		return ""
+	}
+	if filepath.Base(common) == ".git" {
+		return filepath.Dir(common)
+	}
+	if _, err := os.Lstat(filepath.Join(common, ".git")); err == nil {
+		return "" // a bare-looking folder that holds .git: the worktree folder is the root
+	}
+	return common // a bare repository
+}
+
+// readSmall reads a git pointer file: one short line.
+func readSmall(path string) (string, bool) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", false
+	}
+	defer f.Close()
+	const limit = 4096
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil || len(data) > limit {
+		return "", false
+	}
+	return string(data), true
+}
+
+// realPath resolves symlinks when it can, so that two spellings of a folder compare equal.
+func realPath(p string) string {
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
 }
 
 // trustFor returns a lookup of the trust entry that covers a session started in a folder,
