@@ -4,12 +4,13 @@
 # Tests run with HOME set to a temporary folder, so they never touch real settings.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+CDPATH= cd "$(dirname "$0")/.."
 
-# Keep the real Go caches, because HOME is replaced below.
+# Keep the real Go caches and settings file, because HOME is replaced below.
 GOCACHE="$(go env GOCACHE)"
 GOMODCACHE="$(go env GOMODCACHE)"
-export GOCACHE GOMODCACHE
+GOENV="$(go env GOENV)"
+export GOCACHE GOMODCACHE GOENV
 
 echo "== gofmt"
 unformatted=$(gofmt -l .)
