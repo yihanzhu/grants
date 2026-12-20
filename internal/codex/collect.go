@@ -65,20 +65,22 @@ type snap struct {
 }
 
 type collector struct {
-	env      model.Env
-	cfgPath  string
-	rep      model.Report
-	trusted  []trustEntry
-	cfgBad   bool            // config.toml could not be read or parsed
-	rulesBad bool            // a rules file or folder (other than a blocked project folder) could not be read
-	trustSet map[string]bool // every folder the config or a backup trusts
-	gitDirs  map[string]bool // memo for hasGit
-	backups  []backupData
-	files    []ruleFile
-	blocked  []string // trusted folders whose rules folder macOS would not let us read
-	sessions []session
-	snaps    []snap
-	since    time.Time // oldest session start
+	env           model.Env
+	cfgPath       string
+	rep           model.Report
+	trusted       []trustEntry
+	cfgBad        bool            // config.toml could not be read or parsed
+	rulesBad      bool            // a rules file or folder (other than a blocked project folder) could not be read
+	trustSet      map[string]bool // every folder the config or a backup trusts
+	gitDirs       map[string]bool // memo for hasGit
+	backups       []backupData
+	files         []ruleFile
+	noCommands    bool     // the unused window has sessions but no recognized command
+	noCommandsHit bool     // a rule was left unmeasured for that reason
+	blocked       []string // trusted folders whose rules folder macOS would not let us read
+	sessions      []session
+	snaps         []snap
+	since         time.Time // oldest session start
 }
 
 type backupData struct {
@@ -106,6 +108,7 @@ func Collect(env model.Env, opt scan.Options) (rep model.Report) {
 	c.readSessions(opt)
 	c.buildSnaps()
 	c.assemble()
+	c.noteDrift()
 	return c.rep
 }
 
@@ -278,6 +281,36 @@ func (c *collector) readSessions(opt scan.Options) {
 		}
 	}
 	c.rep.Coverage = append(c.rep.Coverage, cov)
+	c.checkRecognized()
+}
+
+// checkRecognized looks for a format change in the sessions. When the unused window
+// holds sessions but no command was recognized inside the window, the parser most
+// likely no longer understands the records, so use of command rules is not measured:
+// it would read "never used" for rules in daily use.
+func (c *collector) checkRecognized() {
+	cutoff := c.env.Now.Add(-c.env.UnusedAfter).Unix()
+	sessions := 0
+	for i := range c.sessions {
+		f := &c.sessions[i].F
+		if f.End.Unix() < cutoff {
+			continue
+		}
+		sessions++
+		for _, u := range f.Usage {
+			if u.Last > cutoff { // the same boundary as unused() in core
+				return
+			}
+		}
+	}
+	c.noCommands = sessions > 0
+}
+
+// noteDrift adds the note when command rules were left unmeasured.
+func (c *collector) noteDrift() {
+	if c.noCommandsHit {
+		c.note("warn", "Codex sessions from the last %d days hold no commands that grants recognizes, so use of command rules is not measured. Codex's session format may have changed.", int(c.env.UnusedAfter.Hours()/24))
+	}
 }
 
 // buildSnaps flattens every session's prefix runs. Identical sets share one map.
@@ -497,6 +530,10 @@ func (c *collector) ruleUsage(pattern [][]string, folder string, after time.Time
 	keys := match.CodexPatternKeys(pattern)
 	if len(keys) == 0 || len(pattern) > match.MaxPrefix {
 		return u // long patterns are only counted on exact runs, so we cannot measure them
+	}
+	if c.noCommands {
+		c.noCommandsHit = true
+		return u
 	}
 	u.Known = true
 	var last int64

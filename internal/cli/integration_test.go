@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -387,7 +388,7 @@ func TestLogAndScan(t *testing.T) {
 	}
 
 	code, out, _ = run(t, "", "scan")
-	mustContain(t, out, "Scanned in ", "Claude Code  7 active grants", "Codex  6 active grants", "Claude Code transcripts  1 file  2026-06-01 to 2026-10-03", "Codex sessions  1 file")
+	mustContain(t, out, "Scanned in ", "Claude Code  7 active grants", "Codex  6 active grants", "Claude Code transcripts  1 file  2026-06-01 to 2026-10-04", "Codex sessions  1 file")
 	_, out, _ = run(t, "", "scan", "--no-cache")
 	mustContain(t, out, "saved results ignored")
 }
@@ -768,4 +769,117 @@ func TestOutputFitsTheTerminal(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Canary for upstream format drift. Both agents keep writing sessions, but every tool
+// call is in a shape grants does not know. Nothing was recognized, so no rule may read
+// "never used", and revoke --unused must not plan to remove rules that are in daily use.
+func TestUnknownSessionShapeDoesNotMakeRulesUnused(t *testing.T) {
+	h := newHome(t)
+	original := h.files(t)
+
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "11111111-aaaa.jsonl")
+	line := func(when, id string) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "11111111-aaaa",
+			"message": obj{"role": "assistant", "content": []any{
+				obj{"type": "tool_call_v2", "id": id, "tool": "Shell", "arguments": obj{"cmd": "npm test"}},
+				obj{"type": "tool_use", "id": id + "b", "name": "Shell", "input": obj{"command": "npm test"}},
+			}}})
+	}
+	put(t, tr, strings.Join([]string{line("2026-06-01T10:00:00Z", "t1"), line("2026-10-02T10:00:00Z", "t2")}, "\n")+"\n")
+	rl := filepath.Join(h.home, ".codex", "sessions", "2026", "06", "01", "rollout-a.jsonl")
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, rl, strings.Join([]string{
+		rec("2026-06-01T10:00:00.000Z", "session_meta", obj{"id": "s", "cwd": h.app, "source": "cli"}),
+		rec("2026-10-05T10:00:00.000Z", "event_msg", obj{"type": "future_item", "command": "npm test"}),
+	}, "\n")+"\n")
+
+	code, out, errs := run(t, "", "revoke", "--unused", "--dry-run")
+	if code != 0 {
+		t.Fatalf("code=%d %q", code, errs)
+	}
+	mustNotContain(t, out, "Bash(", "Read(", "prefix_rule")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold no Bash commands that grants recognizes", "hold no commands that grants recognizes")
+	sameFiles(t, h.files(t), original)
+}
+
+// A recognized call from before the window does not prove that the format is still
+// understood: the unused window starts at 2026-07-15 in this fixture, and the only
+// recognized call is from June, while the later calls are in an unknown shape.
+func TestOldRecognizedCallDoesNotDisableTheDriftGuard(t *testing.T) {
+	h := newHome(t)
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "11111111-aaaa.jsonl")
+	old := jline(obj{"type": "assistant", "uuid": "t1", "timestamp": "2026-06-01T10:00:00Z", "cwd": h.app, "sessionId": "11111111-aaaa",
+		"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": "t1", "name": "Bash", "input": obj{"command": "npm test"}}}}})
+	unknown := jline(obj{"type": "assistant", "uuid": "t2", "timestamp": "2026-10-02T10:00:00Z", "cwd": h.app, "sessionId": "11111111-aaaa",
+		"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_call_v2", "id": "t2"}}}})
+	put(t, tr, old+"\n"+unknown+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustNotContain(t, out, "Bash(")
+}
+
+// With sessions that are all understood, scan shows no drift note.
+func TestNoDriftNoteWhenSessionsAreRecognized(t *testing.T) {
+	newHome(t)
+	_, out, _ := run(t, "", "scan")
+	mustNotContain(t, out, "may have changed")
+}
+
+// The guard works for each kind on its own: Bash calls in today's shape, file calls in a
+// shape grants does not know. Bash rules stay measured and file rules do not.
+func TestDriftGuardIsPerKind(t *testing.T) {
+	h := newHome(t)
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "11111111-aaaa.jsonl")
+	use := func(when, id, name string, in obj) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "11111111-aaaa",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": id, "name": name, "input": in}}}})
+	}
+	put(t, tr, strings.Join([]string{
+		use("2026-06-01T10:00:00Z", "t0", "Bash", obj{"command": "npm test"}), // history starts before the window
+		use("2026-10-02T10:00:00Z", "t1", "Bash", obj{"command": "npm test"}),
+		use("2026-10-03T10:00:00Z", "t2", "Read", obj{"location": "/somewhere/x.txt"}), // path moved to an unknown field
+	}, "\n")+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustContain(t, out, "Bash(git push:*)")
+	mustNotContain(t, out, "Read(~/notes/**)")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold no file reads and edits that grants recognizes")
+	mustNotContain(t, scan, "hold no Bash commands")
+}
+
+// A Bash call whose command moved to another field still names the tool, so a bare Bash
+// rule stays measured, but a rule with a pattern cannot be measured.
+func TestDriftGuardMovedField(t *testing.T) {
+	h := newHome(t)
+	put(t, h.claudeUser, "{\n  \"permissions\": {\n    \"allow\": [\"Bash\", \"Bash(git push:*)\"]\n  }\n}\n")
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "11111111-aaaa.jsonl")
+	put(t, tr, jline(obj{"type": "assistant", "uuid": "t1", "timestamp": "2026-10-02T10:00:00Z", "cwd": h.app, "sessionId": "11111111-aaaa",
+		"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": "t1", "name": "Bash", "input": obj{"cmd": "npm test"}}}}})+"\n")
+	m := ids(t)
+	_, bare, _ := run(t, "", "show", m["claude-code rule Bash"])
+	mustNotContain(t, bare, "cannot be measured")
+	_, pat, _ := run(t, "", "show", m["claude-code rule Bash(git push:*)"])
+	mustContain(t, pat, "cannot be measured")
+}
+
+// A command older than the window does not show that the format is still understood,
+// even when the session itself ends inside the window.
+func TestCodexDriftGuardUsesTheWindow(t *testing.T) {
+	h := newHome(t)
+	rl := filepath.Join(h.home, ".codex", "sessions", "2026", "06", "01", "rollout-a.jsonl")
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, rl, strings.Join([]string{
+		rec("2026-06-01T10:00:00.000Z", "session_meta", obj{"id": "s", "cwd": h.app, "source": "cli"}),
+		rec("2026-06-02T10:00:00.000Z", "event_msg", obj{"type": "item_completed", "thread_id": "s", "item": obj{"type": "CommandExecution", "id": "u1", "status": "completed", "command": []string{"npm", "test"}, "cwd": h.app}}),
+		rec("2026-10-05T10:00:00.000Z", "event_msg", obj{"type": "future_item", "command": "npm test"}),
+	}, "\n")+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustNotContain(t, out, "prefix_rule")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold no commands that grants recognizes")
 }

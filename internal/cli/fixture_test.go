@@ -135,6 +135,9 @@ func newHome(t *testing.T) *home {
 		tool("2026-06-01T10:00:00Z", "t1", "Bash", obj{"command": "npm test"}),
 		tool("2026-10-02T10:00:00Z", "t2", "Bash", obj{"command": "npm test"}),
 		tool("2026-10-03T10:00:00Z", "t3", "Bash", obj{"command": "make build"}),
+		// A file tool call that no rule matches. Without any recognized file call in the
+		// window, use of file rules would not be measured.
+		tool("2026-10-04T10:00:00Z", "t4", "Read", obj{"file_path": filepath.Join(h.home, "elsewhere", "x.txt")}),
 	}, "\n")+"\n")
 
 	// Codex.
