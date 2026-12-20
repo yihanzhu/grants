@@ -164,3 +164,23 @@ func TestRevokeRefusals(t *testing.T) {
 		})
 	}
 }
+
+// A rule that is gone from the rules file is named in the error, with a credential in its
+// pattern redacted.
+func TestRevokeMissingRuleErrorHoldsNoCredential(t *testing.T) {
+	f := newFixture(t)
+	rep := Collect(f.env, scan.Options{})
+	g := find(t, rep, model.KindRule, model.StatusActive, "make ship")
+	secret := "ghp_" + strings.Repeat("a1B2", 9)
+	g.Pattern = [][]string{{"deploy"}, {"--token"}, {secret}}
+	_, _, err := RevokeDoc(f.env, g, mustRead(t, f.userRules))
+	if err == nil || !strings.Contains(err.Error(), "no longer in") {
+		t.Fatalf("err = %v, want the rule to be reported as missing", err)
+	}
+	if strings.Contains(err.Error(), secret) || strings.Contains(err.Error(), strings.Repeat("a1B2", 9)) {
+		t.Errorf("the error holds the credential: %q", err)
+	}
+	if !strings.Contains(err.Error(), "deploy") {
+		t.Errorf("the error lost the rest of the pattern: %q", err)
+	}
+}
