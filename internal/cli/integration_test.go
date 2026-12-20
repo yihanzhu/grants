@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/yihanzhu/grants/internal/model"
 )
@@ -882,4 +884,64 @@ func TestCodexDriftGuardUsesTheWindow(t *testing.T) {
 	mustNotContain(t, out, "prefix_rule")
 	_, scan, _ := run(t, "", "scan")
 	mustContain(t, scan, "hold no commands that grants recognizes")
+}
+
+// slowStdin answers the confirmation question after a delay.
+type slowStdin struct {
+	delay time.Duration
+	r     io.Reader
+	done  bool
+}
+
+func (s *slowStdin) Read(p []byte) (int, error) {
+	if !s.done {
+		s.done = true
+		time.Sleep(s.delay)
+	}
+	return s.r.Read(p)
+}
+
+// A revoke is logged at the time the command started, not at the time the owner
+// confirmed it (an owner decision, written in docs/design.md). The owner here answers
+// two seconds after the command starts, with the real clock.
+func TestRevokeJournalTimeIsTheCommandStart(t *testing.T) {
+	h := newHome(t)
+	id := ids(t)["claude-code rule Bash(make:*)"]
+	t.Setenv("GRANTS_NOW", "")
+	old := stdinIsTerminal
+	stdinIsTerminal = func(io.Reader) bool { return true }
+	defer func() { stdinIsTerminal = old }()
+
+	start := time.Now()
+	var out, errb bytes.Buffer
+	in := &slowStdin{delay: 2 * time.Second, r: strings.NewReader("y\n")}
+	if code := Main([]string{"revoke", id}, in, &out, &errb); code != 0 {
+		t.Fatalf("revoke: code %d: %s", code, errb.String())
+	}
+	data, err := os.ReadFile(filepath.Join(h.state, "journal.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var applied int
+	for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+		var rec struct {
+			Type  string `json:"type"`
+			Batch struct {
+				Time time.Time `json:"time"`
+			} `json:"batch"`
+		}
+		if err := json.Unmarshal([]byte(line), &rec); err != nil {
+			t.Fatalf("journal line %q: %v", line, err)
+		}
+		if rec.Type != "apply" {
+			continue
+		}
+		applied++
+		if d := rec.Batch.Time.Sub(start); d < -time.Second || d > time.Second {
+			t.Errorf("journal time is %v after the command started; it should be about 0 (the answer came 2s later)", d)
+		}
+	}
+	if applied != 1 {
+		t.Fatalf("journal has %d apply records, want 1", applied)
+	}
 }
