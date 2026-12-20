@@ -44,7 +44,8 @@ type collector struct {
 
 	blocked map[string]bool // project folders macOS or permissions would not let grants read
 
-	trusted map[string]bool // folders with hasTrustDialogAccepted true in ~/.claude.json now
+	repoMemo map[string]repoInfo // git probe answers, by folder
+	trusted  map[string]bool     // folders with hasTrustDialogAccepted true in ~/.claude.json now
 
 	drift driftState // tool families with no recognized call in the unused window
 }

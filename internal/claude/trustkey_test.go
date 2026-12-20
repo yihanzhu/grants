@@ -3,6 +3,7 @@ package claude
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -160,7 +161,7 @@ func TestMainCheckoutReadsOnlyLinkedWorktrees(t *testing.T) {
 		if tt.name == "relative" {
 			want = filepath.Join(root, "wt", "main")
 		}
-		if got := mainCheckout(dir); got != want {
+		if got, _ := mainCheckout(dir); got != want {
 			t.Errorf("%s: mainCheckout = %q, want %q", tt.name, got, want)
 		}
 	}
@@ -184,5 +185,43 @@ func TestTrustKeyStopsWhenAProbeIsDenied(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
 	if got := trustKey(deep, map[string]bool{parent: true}); got != "" {
 		t.Errorf("trustKey = %q, want none", got)
+	}
+}
+
+// A worktree file that cannot be read, or that is cut off, leaves the main checkout
+// unknown, so nothing is credited.
+func TestTrustKeyStopsOnAnUnreadableWorktreeFile(t *testing.T) {
+	root := t.TempDir()
+	wt := filepath.Join(root, "git", "wt")
+	if err := os.MkdirAll(wt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	trusted := map[string]bool{filepath.Join(root, "git"): true, wt: true}
+	long := "gitdir: " + filepath.Join(root, "main", ".git", "worktrees", "wt") + strings.Repeat("/modules", 600)
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte(long), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := trustKey(wt, trusted); got != "" {
+		t.Errorf("a cut-off pointer was read as a worktree: %q", got)
+	}
+	if os.Geteuid() != 0 {
+		if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(wt, ".git"), 0); err != nil {
+			t.Fatal(err)
+		}
+		if got := trustKey(wt, trusted); got != "" {
+			t.Errorf("an unreadable worktree file was credited: %q", got)
+		}
+	}
+}
+
+// A session with no recorded folder is credited to nobody, even when grants itself runs
+// inside a repository.
+func TestTrustForIgnoresAnEmptyFolder(t *testing.T) {
+	c := &collector{trusted: map[string]bool{"/x": true}}
+	if got := c.trustFor("/x")(""); got != "" {
+		t.Errorf("empty cwd resolved to %q", got)
 	}
 }
