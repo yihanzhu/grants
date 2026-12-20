@@ -44,8 +44,7 @@ type collector struct {
 
 	blocked map[string]bool // project folders macOS or permissions would not let grants read
 
-	trusted   map[string]bool   // folders with hasTrustDialogAccepted true, now or in a backup
-	trustMemo map[string]string // trustKey of each session folder
+	trusted map[string]bool // folders with hasTrustDialogAccepted true in ~/.claude.json now
 
 	drift driftState // tool families with no recognized call in the unused window
 }

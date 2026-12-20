@@ -102,9 +102,8 @@ func TestTrustUsageCountsOnlyTheEntryClaudeCodeUses(t *testing.T) {
 	}
 	end := ts("2026-09-10T10:00:00Z")
 	c := &collector{
-		trusted:   map[string]bool{parent: true, app: true},
-		trustMemo: map[string]string{},
-		paths:     []string{"a", "b", "c"},
+		trusted: map[string]bool{parent: true, app: true},
+		paths:   []string{"a", "b", "c"},
 		facts: map[string]*TranscriptFacts{
 			"a": {Cwd: app, SessionID: "a", End: end},
 			"b": {Cwd: notes, SessionID: "b", End: end},
@@ -116,5 +115,74 @@ func TestTrustUsageCountsOnlyTheEntryClaudeCodeUses(t *testing.T) {
 	}
 	if got := c.trustUsage(app, ts("2026-01-01T00:00:00Z")).Count; got != 1 {
 		t.Errorf("app usage = %d, want 1", got)
+	}
+}
+
+// A folder that an old backup trusted is not trusted now, so it takes no sessions from
+// another grant. A grant that only a backup shows is still counted for itself.
+func TestTrustForUsesTheCurrentEntriesAndTheGrantItself(t *testing.T) {
+	root := t.TempDir()
+	repo := filepath.Join(root, "repo")
+	src := filepath.Join(repo, "src")
+	for _, d := range []string{filepath.Join(repo, ".git"), src} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := &collector{trusted: map[string]bool{src: true}} // repo was trusted in an old backup only
+	if got := c.trustFor(src)(src); got != src {
+		t.Errorf("active child grant: %q, want %q", got, src)
+	}
+	if got := c.trustFor(repo)(src); got != repo {
+		t.Errorf("a gone repo grant is counted for itself: %q, want %q", got, repo)
+	}
+}
+
+func TestMainCheckoutReadsOnlyLinkedWorktrees(t *testing.T) {
+	root := t.TempDir()
+	cases := []struct{ name, content, want string }{
+		{"linked worktree", "gitdir: " + filepath.Join(root, "main", ".git", "worktrees", "wt") + "\n", filepath.Join(root, "main")},
+		{"main at the root of the file system", "gitdir: /.git/worktrees/wt\n", "/"},
+		{"submodule inside a worktree", "gitdir: " + filepath.Join(root, "main", ".git", "worktrees", "wt", "modules", "lib") + "\n", ""},
+		{"submodule", "gitdir: " + filepath.Join(root, "main", ".git", "modules", "lib") + "\n", ""},
+		{"relative", "gitdir: ../main/.git/worktrees/wt\n", filepath.Join(root, "main")},
+		{"not a pointer", "hello\n", ""},
+	}
+	for i, tt := range cases {
+		dir := filepath.Join(root, "wt", string(rune('a'+i)))
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, ".git"), []byte(tt.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		want := tt.want
+		if tt.name == "relative" {
+			want = filepath.Join(root, "wt", "main")
+		}
+		if got := mainCheckout(dir); got != want {
+			t.Errorf("%s: mainCheckout = %q, want %q", tt.name, got, want)
+		}
+	}
+}
+
+// When a .git probe fails for a reason other than "not there", the repository boundary
+// is unknown, so the session is credited to nobody.
+func TestTrustKeyStopsWhenAProbeIsDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root can read everything")
+	}
+	root := t.TempDir()
+	parent, locked := filepath.Join(root, "git"), filepath.Join(root, "git", "locked")
+	deep := filepath.Join(locked, "src")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	if got := trustKey(deep, map[string]bool{parent: true}); got != "" {
+		t.Errorf("trustKey = %q, want none", got)
 	}
 }

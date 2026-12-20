@@ -44,8 +44,12 @@ func (c *collector) trustGrants() {
 			}
 		}
 	}
-	c.trusted = dirs
-	c.trustMemo = map[string]string{}
+	c.trusted = map[string]bool{}
+	for p, info := range c.cj.Projects {
+		if info.Trusted {
+			c.trusted[p] = true
+		}
+	}
 	list := make([]string, 0, len(dirs))
 	for p := range dirs {
 		list = append(list, p)
@@ -55,7 +59,7 @@ func (c *collector) trustGrants() {
 	for _, p := range list {
 		active := c.cj.Projects[p].Trusted
 		var obs []timeline.Obs
-		if t, ok := earliestSession(sessions, p, c.trustFor); ok {
+		if t, ok := earliestSession(sessions, p, c.trustFor(p)); ok {
 			obs = append(obs, timeline.Obs{T: t, Present: true, Approx: true, Source: srcFirstSeen})
 		}
 		for _, b := range backups {

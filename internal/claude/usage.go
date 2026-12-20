@@ -45,9 +45,10 @@ func (c *collector) ruleUsage(rule string, base match.RuleBase, project string, 
 func (c *collector) trustUsage(dir string, after time.Time) model.Usage {
 	u := model.Usage{Known: true, Since: c.oldest}
 	sessions := map[string]bool{}
+	entryFor := c.trustFor(dir)
 	for _, p := range c.paths {
 		f := c.facts[p]
-		if c.trustFor(f.Cwd) != dir || !(after.IsZero() || !f.End.Before(after)) {
+		if entryFor(f.Cwd) != dir || !(after.IsZero() || !f.End.Before(after)) {
 			continue
 		}
 		id := f.SessionID
