@@ -299,7 +299,7 @@ func (c *collector) checkRecognized() {
 		// so it counts as a session in the window, unless the file was last written before
 		// the window. That command has no time, so it is not recognized as recent.
 		undated := false
-		if (f.End.IsZero() || f.End.Unix() >= cutoff) && modifiedSince(c.sessions[i].Path, cutoff) {
+		if modifiedSince(c.sessions[i].Path, cutoff) {
 			for _, u := range f.Usage {
 				if u.Last == 0 {
 					undated = true
@@ -551,12 +551,12 @@ func (c *collector) ruleUsage(pattern [][]string, folder string, after time.Time
 	if len(keys) == 0 || len(pattern) > match.MaxPrefix {
 		return u // long patterns are only counted on exact runs, so we cannot measure them
 	}
-	if c.noCommands {
-		c.noCommandsHit = true
-		return u
-	}
 	if c.undated {
 		c.undatedHit = true // some commands have no time, so no count is certain
+		return u
+	}
+	if c.noCommands {
+		c.noCommandsHit = true
 		return u
 	}
 	u.Known = true

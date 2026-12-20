@@ -1114,3 +1114,56 @@ func TestOldUnreadableTimestampsLeaveRulesMeasured(t *testing.T) {
 	_, scan, _ := run(t, "", "scan")
 	mustNotContain(t, scan, "no timestamp")
 }
+
+// A plain resume appends to the old transcript: its first lines are old and dated, the
+// new calls have no readable timestamp, and the file was just written. The kind reads
+// unknown.
+func TestResumedTranscriptWithUndatedCallsReadsUnknown(t *testing.T) {
+	h := newHome(t)
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "99999999-aaaa.jsonl")
+	call := func(when, id string) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "99999999-aaaa",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": id, "name": "Bash", "input": obj{"command": "npm test"}}}}})
+	}
+	put(t, tr, call("2026-06-01T10:00:00Z", "r1")+"\n"+call("1790000000", "r2")+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustNotContain(t, out, `remove "Bash(`)
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold Bash commands with no timestamp")
+}
+
+// Each call is judged by its own time. Dated commands followed by a record whose
+// timestamp cannot be read leave the Codex command rules measured.
+func TestCodexDatedCommandsWithAnUnreadableLastRecordStayMeasured(t *testing.T) {
+	h := newHome(t)
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "06", "rollout-dated.jsonl"), strings.Join([]string{
+		rec("2026-10-02T10:00:00.000Z", "session_meta", obj{"id": "s7", "cwd": h.app, "source": "cli"}),
+		rec("2026-10-02T10:00:01.000Z", "event_msg", obj{"type": "item_completed", "thread_id": "s7", "item": obj{"type": "CommandExecution", "id": "u7", "status": "completed", "command": []string{"git", "push"}, "cwd": h.app}}),
+		rec("not a time", "event_msg", obj{"type": "future_item"}),
+	}, "\n")+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustContain(t, out, "remove prefix_rule curl")
+	mustNotContain(t, out, "remove prefix_rule git push")
+	_, scan, _ := run(t, "", "scan")
+	mustNotContain(t, scan, "no timestamp")
+}
+
+// One undated Read makes only the file-tool rules unknown. Bash rules stay measured.
+func TestUndatedFileCallLeavesBashMeasured(t *testing.T) {
+	h := newHome(t)
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "99999999-bbbb.jsonl")
+	use := func(when, id, name string, in obj) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "99999999-bbbb",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": id, "name": name, "input": in}}}})
+	}
+	put(t, tr, use("2026-10-02T10:00:00Z", "b1", "Bash", obj{"command": "ls"})+"\n"+use("1790000000", "b2", "Read", obj{"file_path": filepath.Join(h.home, "x.txt")})+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustContain(t, out, `remove "Bash(git push:*)"`)
+	mustNotContain(t, out, `remove "Read(`)
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold file reads and edits with no timestamp")
+	mustNotContain(t, scan, "hold Bash commands with no timestamp")
+}

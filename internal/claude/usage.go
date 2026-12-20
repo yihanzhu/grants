@@ -90,7 +90,7 @@ func (c *collector) checkRecognized() {
 		// any, so it counts as a session in the window, unless the file was last written
 		// before the window. That call has no time, so it is not recognized as recent.
 		undated := false
-		if (f.End.IsZero() || f.End.Unix() >= cutoff) && modifiedSince(p, cutoff) {
+		if modifiedSince(p, cutoff) {
 			for _, call := range f.Calls {
 				if call.Last == 0 {
 					undated = true
