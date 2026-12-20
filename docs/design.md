@@ -91,7 +91,7 @@ Before writing, grants copies each file to `<state>/backups/<batch>/` and checks
 
 State lives in `$GRANTS_STATE_DIR`, default `~/.local/state/grants`:
 
-- `cache-*.gob`: per-file history results, keyed by path, size, modification time, inode and a hash of the first 4 KB.
+- `cache-*.gob`: per-file history results, keyed by path, size, modification time, inode and a hash of the first 4 KB. A cache written by another build of grants (another version or commit) is not reused.
 - `seen.json`: which grants each run saw, and when. It keeps each grant's rule text or folder with credentials redacted, never a full command history. It also keeps the file that held each grant. A grant seen before and absent now is shown as `gone`, with a removal window, only when that file was read and parsed on this run without the grant, or the file no longer exists. A file that could not be read, or a folder that this run never looked at, says nothing, so its grants are not shown as removed. Adapters report the files they read; grants stored without a file are never inferred gone. A grant with no adapter date is dated from the previous run to now, with the source "first seen by grants".
 - `journal.jsonl`, `backups/`: every revoke and undo.
 

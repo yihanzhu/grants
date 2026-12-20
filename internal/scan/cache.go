@@ -9,8 +9,38 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync"
 )
+
+// buildID names this build: the module version and the commit it was built from.
+// A cache written by another build is not reused, because the cached facts also
+// depend on code that has no version number of its own (match, risk.Redact). It is
+// empty for builds with no version information, such as go test; those rely on the
+// hand-set version passed to Open.
+var buildID = buildIdentity()
+
+func buildIdentity() string {
+	bi, ok := debug.ReadBuildInfo()
+	if !ok {
+		return ""
+	}
+	id := bi.Main.Version
+	if id == "(devel)" {
+		id = ""
+	}
+	for _, s := range bi.Settings {
+		switch s.Key {
+		case "vcs.revision":
+			id += "@" + s.Value
+		case "vcs.modified":
+			if s.Value == "true" {
+				id += "+dirty"
+			}
+		}
+	}
+	return id
+}
 
 // headBytes is how much of a file feeds the signature hash. Files can be rewritten in
 // place with the same size and mtime, so the head and the inode join size and mtime.
@@ -31,6 +61,7 @@ type entry struct {
 
 type cacheFile struct {
 	Version int
+	Build   string
 	Entries map[string]entry
 }
 
@@ -48,8 +79,8 @@ type Cache struct {
 
 func (c *Cache) path() string { return filepath.Join(c.dir, "cache-"+c.name+".gob") }
 
-// Open opens the named cache in dir. A missing, corrupt or older-version file gives
-// an empty cache, not an error.
+// Open opens the named cache in dir. A missing, corrupt, older-version or
+// other-build file gives an empty cache, not an error.
 func Open(dir, name string, version int) (*Cache, error) {
 	c := &Cache{dir: dir, name: name, version: version, entries: map[string]entry{}}
 	data, err := os.ReadFile(c.path())
@@ -57,7 +88,7 @@ func Open(dir, name string, version int) (*Cache, error) {
 		return c, nil
 	}
 	var f cacheFile
-	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&f); err != nil || f.Version != version || f.Entries == nil {
+	if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&f); err != nil || f.Version != version || f.Build != buildID || f.Entries == nil {
 		c.dirty = len(data) > 0 // rewrite over the bad file on the next Save
 		return c, nil
 	}
@@ -88,7 +119,7 @@ func (c *Cache) Save() error {
 		tmp.Close()
 		return fmt.Errorf("scan: write cache: %w", err)
 	}
-	if err := gob.NewEncoder(tmp).Encode(cacheFile{Version: c.version, Entries: c.entries}); err != nil {
+	if err := gob.NewEncoder(tmp).Encode(cacheFile{Version: c.version, Build: buildID, Entries: c.entries}); err != nil {
 		tmp.Close()
 		return fmt.Errorf("scan: encode cache: %w", err)
 	}

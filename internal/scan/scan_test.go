@@ -342,3 +342,28 @@ func TestWalk(t *testing.T) {
 		t.Fatalf("missing root: %v %v", files, err)
 	}
 }
+
+func TestCacheIsNotReusedAcrossBuilds(t *testing.T) {
+	old := buildID
+	t.Cleanup(func() { buildID = old })
+	dir, files, _ := setup(t)
+	var calls atomic.Int32
+
+	buildID = "v1.0.0@aaa"
+	c := openCache(t, dir, 1)
+	Run(c, files, Options{}, "s", counter(&calls))
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, st := Run(openCache(t, dir, 1), files, Options{}, "s", counter(&calls))
+	if st.Cached != 3 {
+		t.Fatalf("same build should reuse the cache: %+v", st)
+	}
+
+	buildID = "v1.0.0@bbb"
+	_, st = Run(openCache(t, dir, 1), files, Options{}, "s", counter(&calls))
+	if st.Cached != 0 || st.Scanned != 3 {
+		t.Fatalf("another build must not reuse the cache: %+v", st)
+	}
+}
