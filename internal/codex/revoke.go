@@ -54,7 +54,7 @@ func revokeRule(g model.Grant, src []byte) ([]byte, string, error) {
 		return nil, "", fmt.Errorf("codex: edit rules file: %w", err)
 	}
 	if n == 0 {
-		return nil, "", fmt.Errorf("codex: rule %q is no longer in its rules file", PatternDisplay(g.Pattern))
+		return nil, "", fmt.Errorf("codex: rule %q is no longer in its rules file", risk.Redact(PatternDisplay(g.Pattern)))
 	}
 	return out, fmt.Sprintf("remove prefix_rule %s", risk.OneLine(PatternDisplay(g.Pattern), 80)), nil
 }
