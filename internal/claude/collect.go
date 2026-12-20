@@ -43,6 +43,11 @@ type collector struct {
 	backupsRead bool
 
 	blocked map[string]bool // project folders macOS or permissions would not let grants read
+
+	// unrecognized holds the tool families that have no recognized call in the sessions
+	// of the unused window although that window has sessions. Their rules cannot be
+	// measured: the transcript format may have changed.
+	unrecognized map[string]bool
 }
 
 // Collect finds Claude Code grants, dates them from local history and measures use.
@@ -133,6 +138,7 @@ func (c *collector) scanTranscripts() {
 	}
 	sort.Strings(c.paths)
 	c.buildUsage()
+	c.checkRecognized()
 	c.oldest = from
 	if len(got) > 0 {
 		c.rep.Coverage = append(c.rep.Coverage, model.Coverage{Source: "Claude Code transcripts", Files: len(got), From: from, To: to})

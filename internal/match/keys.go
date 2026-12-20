@@ -98,6 +98,18 @@ var (
 	editTools = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true}
 )
 
+// ClaudeToolFamily groups the Claude Code tools whose use is measured from their
+// arguments: "Bash" for Bash, "files" for the read and edit tools, "" for the rest.
+func ClaudeToolFamily(name string) string {
+	switch {
+	case name == "Bash":
+		return "Bash"
+	case readTools[name] || editTools[name]:
+		return "files"
+	}
+	return ""
+}
+
 // ClaudeToolUse describes one Claude Code tool call with the fields usage needs.
 type ClaudeToolUse struct {
 	Name     string // tool name, e.g. Bash, Read, mcp__server__tool

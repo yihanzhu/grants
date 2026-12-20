@@ -40,7 +40,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.env = model.Env{
 		Home: f.home, ClaudeDir: f.claude, ClaudeJSON: filepath.Join(f.home, ".claude.json"),
-		StateDir: filepath.Join(root, "state"), Now: time.Now(), UnusedAfter: 90 * 24 * time.Hour,
+		StateDir: filepath.Join(root, "state"), Now: ts("2026-10-13T12:00:00Z"), UnusedAfter: 90 * 24 * time.Hour,
 	}
 	f.managed = filepath.Join(root, "managed")
 	old := managedRoots

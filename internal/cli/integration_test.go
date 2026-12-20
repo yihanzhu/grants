@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -387,7 +388,7 @@ func TestLogAndScan(t *testing.T) {
 	}
 
 	code, out, _ = run(t, "", "scan")
-	mustContain(t, out, "Scanned in ", "Claude Code  7 active grants", "Codex  6 active grants", "Claude Code transcripts  1 file  2026-06-01 to 2026-10-03", "Codex sessions  1 file")
+	mustContain(t, out, "Scanned in ", "Claude Code  7 active grants", "Codex  6 active grants", "Claude Code transcripts  1 file  2026-06-01 to 2026-10-04", "Codex sessions  1 file")
 	_, out, _ = run(t, "", "scan", "--no-cache")
 	mustContain(t, out, "saved results ignored")
 }
@@ -768,4 +769,36 @@ func TestOutputFitsTheTerminal(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Canary for upstream format drift. Both agents keep writing sessions, but every tool
+// call is in a shape grants does not know. Nothing was recognized, so no rule may read
+// "never used", and revoke --unused must not plan to remove rules that are in daily use.
+func TestUnknownSessionShapeDoesNotMakeRulesUnused(t *testing.T) {
+	h := newHome(t)
+	original := h.files(t)
+
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "11111111-aaaa.jsonl")
+	line := func(when, id string) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "11111111-aaaa",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_call_v2", "id": id, "tool": "Shell", "arguments": obj{"cmd": "npm test"}}}}})
+	}
+	put(t, tr, strings.Join([]string{line("2026-06-01T10:00:00Z", "t1"), line("2026-10-02T10:00:00Z", "t2")}, "\n")+"\n")
+	rl := filepath.Join(h.home, ".codex", "sessions", "2026", "06", "01", "rollout-a.jsonl")
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, rl, strings.Join([]string{
+		rec("2026-06-01T10:00:00.000Z", "session_meta", obj{"id": "s", "cwd": h.app, "source": "cli"}),
+		rec("2026-10-05T10:00:00.000Z", "event_msg", obj{"type": "future_item", "command": "npm test"}),
+	}, "\n")+"\n")
+
+	code, out, errs := run(t, "", "revoke", "--unused", "--dry-run")
+	if code != 0 {
+		t.Fatalf("code=%d %q", code, errs)
+	}
+	mustNotContain(t, out, "Bash(", "Read(", "prefix_rule")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold no Bash commands that grants recognizes", "hold no commands that grants recognizes")
+	sameFiles(t, h.files(t), original)
 }
