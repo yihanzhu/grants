@@ -1200,6 +1200,8 @@ func TestRevokeTrustWarnsAboutATrustedAncestor(t *testing.T) {
 		jstr(sub)+": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}\n")
 	id := h.id(t, ids(t), "claude-code", "trust", sub)
 
+	_, shown, _ := run(t, "", "show", id)
+	mustContain(t, shown, "will still trust this folder through")
 	_, out, _ := run(t, "", "revoke", id, "--dry-run")
 	mustContain(t, out, "set hasTrustDialogAccepted to false", "will still trust this folder through")
 	mustContain(t, out, "only settings that need this exact folder turn off")
@@ -1211,9 +1213,21 @@ func TestRevokeTrustWarnsAboutATrustedAncestor(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("revoke: code %d: %s", code, errs)
 	}
-	mustContain(t, out, "Revoked", "will still trust this folder through")
-	doc, _ := os.ReadFile(h.claudeJSON)
-	if !strings.Contains(string(doc), "false") {
-		t.Errorf("the revoke was not applied:\n%s", doc)
+	_, after, ok := strings.Cut(out, "Revoked")
+	if !ok || !strings.Contains(after, "will still trust this folder through") {
+		t.Errorf("the result after the Revoked line has no warning:\n%s", out)
 	}
+	var cj struct {
+		Projects map[string]struct {
+			Trusted bool `json:"hasTrustDialogAccepted"`
+		} `json:"projects"`
+	}
+	doc, _ := os.ReadFile(h.claudeJSON)
+	if err := json.Unmarshal(doc, &cj); err != nil {
+		t.Fatal(err)
+	}
+	if cj.Projects[sub].Trusted || !cj.Projects[h.app].Trusted {
+		t.Errorf("want the child revoked and the parent still trusted:\n%s", doc)
+	}
+
 }

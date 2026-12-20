@@ -220,5 +220,5 @@ func (c *collector) ancestorTrustNote(dir string) string {
 			key = filepath.Join("~", rel)
 		}
 	}
-	return fmt.Sprintf(" Claude Code will still trust this folder through %s, so its trust dialog stays skipped; only settings that need this exact folder turn off.", key)
+	return fmt.Sprintf(" Claude Code will still trust this folder through %s while that folder stays trusted, so its trust dialog stays skipped; only settings that need this exact folder turn off.", key)
 }
