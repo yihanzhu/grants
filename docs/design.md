@@ -65,9 +65,11 @@ Flags:
 | Grant | Edit | Takes effect |
 |---|---|---|
 | Claude rule | remove the string from the `allow` array | next tool call (Claude Code reloads settings) |
-| Claude trust | set `hasTrustDialogAccepted` to `false` | next session |
+| Claude trust | set `hasTrustDialogAccepted` to `false` | next session, for settings that need this exact folder (see below) |
 | Codex rule | delete the `prefix_rule(...)` statement | after restarting Codex |
 | Codex trust | set `trust_level = "untrusted"`; delete the table when the folder no longer exists | after restarting Codex |
+
+Revoking Claude trust does not always stop Claude Code from trusting the folder. Claude Code looks up trust with the lookup described above (the repository root first, then the parents up to the repository root), so a trusted repository root or parent still covers the folder, and its trust dialog stays skipped. Only settings that need the exact folder, such as its project allow rules, turn off. When the lookup still finds a trusted folder with the revoked one left out, the plan and the result name that folder in the grant's note. The revoke itself is not blocked or changed.
 
 Grants in the same file are planned together, so several grants in one file become one edit. A selector (`--dead`, `--one-off`, `--unused [days]`) plans each grant on its own, so one stale grant does not block the rest. A selector picks every active grant that grants can edit and that has its flag. Selectors combine with each other and with ids, and a grant that matches more than one is revoked once. The plan and the confirmation are the same for every selector. Managed (organization) settings are never edited. Codex trust is set to `untrusted` instead of deleted because the Codex desktop app trusts any folder with no decision again on its next thread.
 

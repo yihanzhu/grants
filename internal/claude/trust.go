@@ -79,7 +79,7 @@ func (c *collector) trustGrants() {
 		}
 		if active {
 			g.Location = model.Location{File: c.env.ClaudeJSON, Pointer: trustPointer(p), Line: c.trustLine(p)}
-			g.Revocable, g.RevokeNote = true, trustRevokeMsg
+			g.Revocable, g.RevokeNote = true, trustRevokeMsg+c.ancestorTrustNote(p)
 		} else {
 			c.markAbsent(&g, res)
 		}
@@ -198,4 +198,27 @@ func (c *collector) jsonBackups() []jsonBackup {
 		c.backups, c.backupsRead = claudeJSONBackups(c.env.ClaudeDir), true
 	}
 	return c.backups
+}
+
+// ancestorTrustNote warns when revoking the trust of dir would not stop Claude Code from
+// trusting it: with dir left out, the lookup of Claude Code still finds a trusted folder
+// (the repository root, or a parent inside the repository). Only settings that need the
+// exact folder then turn off, such as the allow rules of the project.
+func (c *collector) ancestorTrustNote(dir string) string {
+	rest := make(map[string]bool, len(c.trusted))
+	for p := range c.trusted {
+		if p != dir {
+			rest[p] = true
+		}
+	}
+	key := trustKeyWith(dir, rest, c.probe)
+	if key == "" {
+		return ""
+	}
+	if c.env.Home != "" {
+		if rel, err := filepath.Rel(c.env.Home, key); err == nil && filepath.IsLocal(rel) {
+			key = filepath.Join("~", rel)
+		}
+	}
+	return fmt.Sprintf(" Claude Code will still trust this folder through %s, so its trust dialog stays skipped; only settings that need this exact folder turn off.", key)
 }

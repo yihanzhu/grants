@@ -1186,3 +1186,34 @@ func TestUndatedCodexSessionsNameTheRightNote(t *testing.T) {
 	mustContain(t, scan, "hold commands with no timestamp")
 	mustNotContain(t, scan, "hold no commands that grants recognizes")
 }
+
+// A trust that a trusted parent still covers is revoked as asked, and the plan and the
+// result say that Claude Code keeps trusting the folder through the parent.
+func TestRevokeTrustWarnsAboutATrustedAncestor(t *testing.T) {
+	h := newHome(t)
+	sub := filepath.Join(h.app, "sub")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, h.claudeJSON, "{\n  \"firstStartTime\": \"2026-05-01T00:00:00Z\",\n  \"projects\": {\n    "+
+		jstr(h.app)+": {\n      \"hasTrustDialogAccepted\": true\n    },\n    "+
+		jstr(sub)+": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}\n")
+	id := h.id(t, ids(t), "claude-code", "trust", sub)
+
+	_, out, _ := run(t, "", "revoke", id, "--dry-run")
+	mustContain(t, out, "set hasTrustDialogAccepted to false", "will still trust this folder through")
+	mustContain(t, out, "only settings that need this exact folder turn off")
+
+	old := stdinIsTerminal
+	stdinIsTerminal = func(io.Reader) bool { return true }
+	defer func() { stdinIsTerminal = old }()
+	code, out, errs := run(t, "", "revoke", id, "--yes")
+	if code != 0 {
+		t.Fatalf("revoke: code %d: %s", code, errs)
+	}
+	mustContain(t, out, "Revoked", "will still trust this folder through")
+	doc, _ := os.ReadFile(h.claudeJSON)
+	if !strings.Contains(string(doc), "false") {
+		t.Errorf("the revoke was not applied:\n%s", doc)
+	}
+}

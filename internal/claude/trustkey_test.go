@@ -390,3 +390,59 @@ func TestMainCheckoutDoesNotBlockOnAPipe(t *testing.T) {
 		t.Fatal("mainCheckout blocked on a pipe")
 	}
 }
+
+// Revoking a trust that Claude Code still finds through another trusted folder warns about
+// it. The lookup is the same as for a session: the repository root, then the parents, and
+// the walk ends at the repository root.
+func TestTrustRevokeWarnsWhenAnAncestorStillTrusts(t *testing.T) {
+	env := bareEnv(t)
+	root := filepath.Dir(env.Home)
+	mk := func(parts ...string) string {
+		p := filepath.Join(append([]string{root}, parts...)...)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	plain := mk("plain")                // not a repository
+	plainChild := mk("plain", "child")  // trusted too
+	mk("repo", ".git")                  //
+	repo := filepath.Join(root, "repo") // a repository root
+	repoSub := mk("repo", "sub")        // trusted too
+	above := mk("above")                // trusted, and above the repository below
+	inner := mk("above", "inner")       // a repository root under a trusted folder
+	mk("above", "inner", ".git")        //
+	alone := mk("alone")                // trusted, with no trusted ancestor
+	trust := m{}
+	for _, d := range []string{plain, plainChild, repo, repoSub, above, inner, alone} {
+		trust[d] = m{"hasTrustDialogAccepted": true}
+	}
+	writeFile(t, env.ClaudeJSON, js(m{"projects": trust}))
+	rep := Collect(env, scan.Options{})
+
+	note := func(dir string) string { return find(t, rep, model.KindTrust, model.ScopeUser, dir).RevokeNote }
+	for _, tt := range []struct {
+		name, dir, through string
+	}{
+		{"a trusted parent that is not a repository", plainChild, plain},
+		{"a trusted repository root", repoSub, repo},
+	} {
+		n := note(tt.dir)
+		if !strings.Contains(n, "will still trust this folder through "+tt.through) {
+			t.Errorf("%s: note = %q, want a warning naming %s", tt.name, n, tt.through)
+		}
+		if !strings.Contains(n, trustRevokeMsg) {
+			t.Errorf("%s: the usual note is gone: %q", tt.name, n)
+		}
+	}
+	for _, tt := range []struct{ name, dir string }{
+		{"no trusted ancestor", alone},
+		{"the parent itself", plain},
+		{"a trusted folder above the repository root: the walk ends at the root", inner},
+		{"a repository root", repo},
+	} {
+		if n := note(tt.dir); n != trustRevokeMsg {
+			t.Errorf("%s: note = %q, want no warning", tt.name, n)
+		}
+	}
+}
