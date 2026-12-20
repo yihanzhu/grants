@@ -1057,3 +1057,36 @@ func TestStateFolderHoldsNoConversationText(t *testing.T) {
 		}
 	}
 }
+
+// Old and new transcripts sit side by side, and the new ones write a timestamp in a
+// format grants cannot read. Those sessions have tool calls, so they count as sessions
+// in the window; no call in the window was recognized, so the rules in daily use must not
+// read "never used".
+func TestUnreadableTimestampsDoNotMakeRulesUnused(t *testing.T) {
+	h := newHome(t)
+	original := h.files(t)
+	newCall := func(id, when string, name string, in obj) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "77777777-aaaa",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": id, "name": name, "input": in}}}})
+	}
+	put(t, filepath.Join(h.home, ".claude", "projects", "-work-app", "77777777-aaaa.jsonl"), strings.Join([]string{
+		newCall("n1", "1790000000", "Bash", obj{"command": "npm test"}),
+		newCall("n2", "1790000100", "Read", obj{"file_path": filepath.Join(h.home, "notes", "a.md")}),
+	}, "\n")+"\n")
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "06", "rollout-new.jsonl"), strings.Join([]string{
+		rec("1790000000", "session_meta", obj{"id": "s9", "cwd": h.app, "source": "cli"}),
+		rec("1790000100", "event_msg", obj{"type": "item_completed", "thread_id": "s9", "item": obj{"type": "CommandExecution", "id": "u9", "status": "completed", "command": []string{"npm", "test"}, "cwd": h.app}}),
+	}, "\n")+"\n")
+
+	code, out, errs := run(t, "", "revoke", "--unused", "--dry-run")
+	if code != 0 {
+		t.Fatalf("code=%d %q", code, errs)
+	}
+	mustNotContain(t, out, `remove "Bash(`, `remove "Read(`, "prefix_rule")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold Bash commands with no timestamp", "hold file reads and edits with no timestamp", "hold commands with no timestamp")
+	sameFiles(t, h.files(t), original)
+}

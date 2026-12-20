@@ -82,14 +82,28 @@ func (c *collector) checkRecognized() {
 	for _, n := range match.ClaudeFileTools() {
 		files[match.ToolKey(n)] = true
 	}
-	c.drift = driftState{seenTool: map[string]bool{}, seenDetail: map[string]bool{}, hit: map[string]bool{}}
+	c.drift = driftState{seenTool: map[string]bool{}, seenDetail: map[string]bool{}, hit: map[string]bool{}, undated: map[string]bool{}, undatedHit: map[string]bool{}}
 	for _, p := range c.paths {
 		f := c.facts[p]
-		if f.End.Unix() < cutoff {
+		// A transcript with tool calls but no readable timestamp may be as recent as any,
+		// so it counts as a session in the window. Its calls have no time, so none of them
+		// is recognized as recent.
+		undated := f.End.IsZero() && len(f.Calls) > 0
+		if f.End.Unix() < cutoff && !undated {
 			continue
 		}
 		c.drift.sessions++
 		for _, call := range f.Calls {
+			if undated {
+				for _, k := range call.Keys {
+					switch {
+					case k == bash:
+						c.drift.undated["Bash"] = true
+					case files[k]:
+						c.drift.undated["files"] = true
+					}
+				}
+			}
 			if call.Last <= cutoff { // the same boundary as unused() in core
 				continue
 			}
@@ -118,13 +132,22 @@ type driftState struct {
 	seenTool   map[string]bool
 	seenDetail map[string]bool
 	hit        map[string]bool
+	undated    map[string]bool // families with calls in a transcript that has no readable timestamp
+	undatedHit map[string]bool
 }
 
 // unmeasured reports whether use of a rule cannot be measured because its tool family
 // has no recognized call in a window that has sessions.
 func (c *collector) unmeasured(r match.ClaudeRule) bool {
 	fam := match.ClaudeToolFamily(r.Tool)
-	if fam == "" || c.drift.sessions == 0 {
+	if fam == "" {
+		return false
+	}
+	if c.drift.undated[fam] {
+		c.drift.undatedHit[fam] = true // some calls have no time, so no count is certain
+		return true
+	}
+	if c.drift.sessions == 0 {
 		return false
 	}
 	spec := strings.TrimSpace(r.Spec)
@@ -143,6 +166,9 @@ func (c *collector) unmeasured(r match.ClaudeRule) bool {
 func (c *collector) noteDrift() {
 	days := int(c.env.UnusedAfter.Hours() / 24)
 	for _, t := range []struct{ fam, what string }{{"Bash", "Bash commands"}, {"files", "file reads and edits"}} {
+		if c.drift.undatedHit[t.fam] {
+			c.note("warn", "Some Claude Code transcripts hold %s with no timestamp that grants can read, so use of those rules is not measured. Claude Code's transcript format may have changed.", t.what)
+		}
 		if c.drift.hit[t.fam] {
 			c.note("warn", "Claude Code sessions from the last %d days hold no %s that grants recognizes, so use of those rules is not measured. Claude Code's transcript format may have changed.", days, t.what)
 		}

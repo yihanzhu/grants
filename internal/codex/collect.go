@@ -77,6 +77,8 @@ type collector struct {
 	files         []ruleFile
 	noCommands    bool     // the unused window has sessions but no recognized command
 	noCommandsHit bool     // a rule was left unmeasured for that reason
+	undated       bool     // a rollout holds commands but no readable timestamp
+	undatedHit    bool     // a rule was left unmeasured for that reason
 	blocked       []string // trusted folders whose rules folder macOS would not let us read
 	sessions      []session
 	snaps         []snap
@@ -290,24 +292,34 @@ func (c *collector) readSessions(opt scan.Options) {
 // it would read "never used" for rules in daily use.
 func (c *collector) checkRecognized() {
 	cutoff := c.env.Now.Add(-c.env.UnusedAfter).Unix()
-	sessions := 0
+	sessions, recognized := 0, false
 	for i := range c.sessions {
 		f := &c.sessions[i].F
-		if f.End.Unix() < cutoff {
+		// A rollout with commands but no readable timestamp may be as recent as any, so it
+		// counts as a session in the window. Its commands have no time, so none of them is
+		// recognized as recent.
+		undated := f.End.IsZero() && len(f.Usage) > 0
+		if undated {
+			c.undated = true
+		}
+		if f.End.Unix() < cutoff && !undated {
 			continue
 		}
 		sessions++
 		for _, u := range f.Usage {
 			if u.Last > cutoff { // the same boundary as unused() in core
-				return
+				recognized = true
 			}
 		}
 	}
-	c.noCommands = sessions > 0
+	c.noCommands = sessions > 0 && !recognized
 }
 
 // noteDrift adds the note when command rules were left unmeasured.
 func (c *collector) noteDrift() {
+	if c.undatedHit {
+		c.note("warn", "Some Codex session files hold commands with no timestamp that grants can read, so use of command rules is not measured. Codex's session format may have changed.")
+	}
 	if c.noCommandsHit {
 		c.note("warn", "Codex sessions from the last %d days hold no commands that grants recognizes, so use of command rules is not measured. Codex's session format may have changed.", int(c.env.UnusedAfter.Hours()/24))
 	}
@@ -533,6 +545,10 @@ func (c *collector) ruleUsage(pattern [][]string, folder string, after time.Time
 	}
 	if c.noCommands {
 		c.noCommandsHit = true
+		return u
+	}
+	if c.undated {
+		c.undatedHit = true // some commands have no time, so no count is certain
 		return u
 	}
 	u.Known = true

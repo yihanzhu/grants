@@ -42,7 +42,7 @@ A grant with no lower bound and no estimate has an unknown date: the only fact i
 
 ## Measuring use
 
-For each tool call or command in history, grants stores hashed keys: one per command prefix (up to 8 words), one for the whole command, one per folder for file tools, one per host for web fetches, one per tool and MCP server. A rule is turned into the same kind of key, so counting its use is a lookup. Rules whose wildcards cannot be expressed as keys show usage as unknown. So do the rules of a kind (Claude Bash, Claude file tools, Codex commands) when the unused window has sessions but none holds a call of that kind that grants recognizes; `grants scan` then shows a note.
+For each tool call or command in history, grants stores hashed keys: one per command prefix (up to 8 words), one for the whole command, one per folder for file tools, one per host for web fetches, one per tool and MCP server. A rule is turned into the same kind of key, so counting its use is a lookup. Rules whose wildcards cannot be expressed as keys show usage as unknown. So do the rules of a kind (Claude Bash, Claude file tools, Codex commands) when the unused window has sessions but none holds a call of that kind that grants recognizes; `grants scan` then shows a note. A session file with calls of a kind but no timestamp that grants can read counts as a session in the window, and its kind is unknown too: its calls may be recent, and no count can include them.
 
 A grant is flagged `unused` when its use is measurable, history covers the whole unused window (90 days by default, `--unused <days>`), nothing matched in it, and the grant is older than the window. A grant with no known date counts as old. Only active grants get the flag.
 
