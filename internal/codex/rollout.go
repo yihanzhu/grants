@@ -16,7 +16,7 @@ import (
 
 // rolloutVersion is part of the cache key. Bump it whenever RolloutFacts or the code
 // that fills it changes, so old cache entries are not reused.
-const rolloutVersion = 2
+const rolloutVersion = 3
 
 // cacheName is the scan cache file name stem for rollout facts.
 const cacheName = "codex-rollouts"

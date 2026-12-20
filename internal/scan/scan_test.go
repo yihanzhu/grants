@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -340,5 +341,70 @@ func TestWalk(t *testing.T) {
 	files, _, err = Walk(filepath.Join(dir, "nope"), func(string) bool { return true })
 	if err != nil || len(files) != 0 {
 		t.Fatalf("missing root: %v %v", files, err)
+	}
+}
+
+func TestCacheIsNotReusedAcrossBuilds(t *testing.T) {
+	old := buildID
+	t.Cleanup(func() { buildID = old })
+	dir, files, _ := setup(t)
+	var calls atomic.Int32
+
+	buildID = "v1.0.0@aaa"
+	c := openCache(t, dir, 1)
+	Run(c, files, Options{}, "s", counter(&calls))
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, st := Run(openCache(t, dir, 1), files, Options{}, "s", counter(&calls))
+	if st.Cached != 3 {
+		t.Fatalf("same build should reuse the cache: %+v", st)
+	}
+
+	buildID = "v1.0.0@bbb"
+	_, st = Run(openCache(t, dir, 1), files, Options{}, "s", counter(&calls))
+	if st.Cached != 0 || st.Scanned != 3 {
+		t.Fatalf("another build must not reuse the cache: %+v", st)
+	}
+
+	// A cache saved by a build with no identity is not reused by a build that has one.
+	dir2, files2, _ := setup(t)
+	buildID = ""
+	c = openCache(t, dir2, 1)
+	Run(c, files2, Options{}, "s", counter(&calls))
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	buildID = "v1.0.0@aaa"
+	_, st = Run(openCache(t, dir2, 1), files2, Options{}, "s", counter(&calls))
+	if st.Cached != 0 || st.Scanned != 3 {
+		t.Fatalf("a cache without a build identity must not be reused: %+v", st)
+	}
+}
+
+func TestBuildIdentity(t *testing.T) {
+	set := func(kv ...string) []debug.BuildSetting {
+		var out []debug.BuildSetting
+		for i := 0; i < len(kv); i += 2 {
+			out = append(out, debug.BuildSetting{Key: kv[i], Value: kv[i+1]})
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		bi   *debug.BuildInfo
+		want string
+	}{
+		{"no build info", nil, ""},
+		{"go test", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, ""},
+		{"go install", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.2"}}, "v0.1.2"},
+		{"vcs build", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.2"}, Settings: set("vcs.revision", "abc", "vcs.modified", "false")}, "v0.1.2@abc"},
+		{"dirty vcs build", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.3-0.20261220164711-abc+dirty"}, Settings: set("vcs.revision", "abc", "vcs.modified", "true")}, "v0.1.3-0.20261220164711-abc+dirty@abc+dirty"},
+	}
+	for _, c := range cases {
+		if got := buildIdentity(c.bi); got != c.want {
+			t.Errorf("%s: buildIdentity = %q, want %q", c.name, got, c.want)
+		}
 	}
 }
