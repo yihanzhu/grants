@@ -71,6 +71,8 @@ Flags:
 
 Grants in the same file are planned together, so several grants in one file become one edit. A selector (`--dead`, `--one-off`, `--unused [days]`) plans each grant on its own, so one stale grant does not block the rest. A selector picks every active grant that grants can edit and that has its flag. Selectors combine with each other and with ids, and a grant that matches more than one is revoked once. The plan and the confirmation are the same for every selector. Managed (organization) settings are never edited. Codex trust is set to `untrusted` instead of deleted because the Codex desktop app trusts any folder with no decision again on its next thread.
 
+The journal records a revoke at the time the command started, not at the time you confirmed it.
+
 Before writing, grants copies each file to `<state>/backups/<batch>/` and checks the file still has the content it planned against. `grants undo` restores the latest batch if the files have not changed since. A rollback after a failed write puts back only files that still hold what grants wrote; a file an agent changed in the meantime is left as it is and named in the error.
 
 ## Summary
