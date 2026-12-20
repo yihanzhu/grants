@@ -162,13 +162,23 @@ func TestCollectTrustIsNotDatedFromTrustedSubfolder(t *testing.T) {
 	sameTime(t, "child before", find(t, rep, model.KindTrust, model.ScopeUser, child).Granted.Before, ts("2026-09-01T10:00:00Z"))
 }
 
+// The fixture folders hold no .git, so Claude Code walks up from the session folder to
+// the nearest trusted one.
 func TestEarliestSessionCountsSubfoldersWithoutOwnTrust(t *testing.T) {
-	sessions := []session{{T: ts("2026-09-01T10:00:00Z"), Dir: "/work/proj/sub/deep"}}
-	got, ok := earliestSession(sessions, "/work/proj", map[string]bool{"/work/proj": true})
+	root := t.TempDir()
+	proj, deep := filepath.Join(root, "proj"), filepath.Join(root, "proj", "sub", "deep")
+	if err := os.MkdirAll(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sessions := []session{{T: ts("2026-09-01T10:00:00Z"), Dir: deep}}
+	entry := func(trusted map[string]bool) func(string) string {
+		return func(cwd string) string { return trustKey(cwd, trusted) }
+	}
+	got, ok := earliestSession(sessions, proj, entry(map[string]bool{proj: true}))
 	if !ok || !got.Equal(ts("2026-09-01T10:00:00Z")) {
 		t.Errorf("got %v %v", got, ok)
 	}
-	if _, ok := earliestSession(sessions, "/work/proj", map[string]bool{"/work/proj": true, "/work/proj/sub": true}); ok {
+	if _, ok := earliestSession(sessions, proj, entry(map[string]bool{proj: true, filepath.Join(proj, "sub"): true})); ok {
 		t.Error("a session below another trusted folder must not date this trust")
 	}
 }

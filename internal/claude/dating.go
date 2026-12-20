@@ -1,11 +1,9 @@
 package claude
 
 import (
-	"path/filepath"
 	"sort"
 	"time"
 
-	"github.com/yihanzhu/grants/internal/fsx"
 	"github.com/yihanzhu/grants/internal/model"
 	"github.com/yihanzhu/grants/internal/timeline"
 )
@@ -60,13 +58,12 @@ func sortedObs(obs []timeline.Obs) []timeline.Obs {
 	return list
 }
 
-// earliestSession returns the earliest time any session shows a folder in use. A
-// session in a subfolder that is trusted on its own does not count: it shows that
-// subfolder in use, and trust in dir does not follow from it.
-func earliestSession(sessions []session, dir string, trusted map[string]bool) (time.Time, bool) {
+// earliestSession returns the earliest time any session shows a folder in use. A session
+// counts only when the trust entry Claude Code would use for its folder is dir.
+func earliestSession(sessions []session, dir string, entryFor func(cwd string) string) (time.Time, bool) {
 	var first time.Time
 	for _, s := range sessions {
-		if s.T.IsZero() || !fsx.Within(s.Dir, dir) || trustedBetween(s.Dir, dir, trusted) {
+		if s.T.IsZero() || entryFor(s.Dir) != dir {
 			continue
 		}
 		if first.IsZero() || s.T.Before(first) {
@@ -74,20 +71,6 @@ func earliestSession(sessions []session, dir string, trusted map[string]bool) (t
 		}
 	}
 	return first, !first.IsZero()
-}
-
-// trustedBetween reports whether a trusted folder lies below dir and above or at p.
-func trustedBetween(p, dir string, trusted map[string]bool) bool {
-	dir = filepath.Clean(dir)
-	for q := filepath.Clean(p); q != dir; q = filepath.Dir(q) {
-		if trusted[q] {
-			return true
-		}
-		if q == filepath.Dir(q) {
-			break
-		}
-	}
-	return false
 }
 
 func modelWindow(o timeline.Obs) model.Window {
