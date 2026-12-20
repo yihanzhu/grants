@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -97,6 +98,31 @@ var (
 	readTools = map[string]bool{"Read": true, "Glob": true, "Grep": true, "LS": true}
 	editTools = map[string]bool{"Edit": true, "Write": true, "MultiEdit": true, "NotebookEdit": true}
 )
+
+// ClaudeToolFamily groups the Claude Code tools whose use is measured from their
+// arguments: "Bash" for Bash, "files" for the read and edit tools, "" for the rest.
+func ClaudeToolFamily(name string) string {
+	switch {
+	case name == "Bash":
+		return "Bash"
+	case readTools[name] || editTools[name]:
+		return "files"
+	}
+	return ""
+}
+
+// ClaudeFileTools lists the Claude Code tools of the "files" family, in a fixed order.
+func ClaudeFileTools() []string {
+	var names []string
+	for n := range readTools {
+		names = append(names, n)
+	}
+	for n := range editTools {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
+}
 
 // ClaudeToolUse describes one Claude Code tool call with the fields usage needs.
 type ClaudeToolUse struct {

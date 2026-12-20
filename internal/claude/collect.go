@@ -43,6 +43,8 @@ type collector struct {
 	backupsRead bool
 
 	blocked map[string]bool // project folders macOS or permissions would not let grants read
+
+	drift driftState // tool families with no recognized call in the unused window
 }
 
 // Collect finds Claude Code grants, dates them from local history and measures use.
@@ -133,6 +135,7 @@ func (c *collector) scanTranscripts() {
 	}
 	sort.Strings(c.paths)
 	c.buildUsage()
+	c.checkRecognized()
 	c.oldest = from
 	if len(got) > 0 {
 		c.rep.Coverage = append(c.rep.Coverage, model.Coverage{Source: "Claude Code transcripts", Files: len(got), From: from, To: to})
@@ -204,6 +207,7 @@ func span(ss []session) (from, to time.Time) {
 
 // finish adds the notes that need the whole picture. The merge step rates and orders the grants.
 func (c *collector) finish() {
+	c.noteDrift()
 	if len(c.blocked) > 0 {
 		c.note("warn", "%s could not be read (macOS privacy). Give your terminal Full Disk Access to include their settings.", model.Plural(len(c.blocked), "project folder", "project folders"))
 	}
