@@ -296,10 +296,10 @@ func (c *collector) checkRecognized() {
 	for i := range c.sessions {
 		f := &c.sessions[i].F
 		// A rollout with a command that has no readable timestamp may be as recent as any,
-		// so it counts as a session in the window. That command has no time, so it is not
-		// recognized as recent.
+		// so it counts as a session in the window, unless the file was last written before
+		// the window. That command has no time, so it is not recognized as recent.
 		undated := false
-		if f.End.IsZero() || f.End.Unix() >= cutoff {
+		if (f.End.IsZero() || f.End.Unix() >= cutoff) && modifiedSince(c.sessions[i].Path, cutoff) {
 			for _, u := range f.Usage {
 				if u.Last == 0 {
 					undated = true
@@ -865,4 +865,11 @@ func withoutCompressedTwins(files []string) []string {
 		out = append(out, f)
 	}
 	return out
+}
+
+// modifiedSince reports whether a file was last written at or after the unix time cutoff.
+// A file that cannot be examined counts as written inside the window.
+func modifiedSince(path string, cutoff int64) bool {
+	info, err := os.Stat(path)
+	return err != nil || info.ModTime().Unix() >= cutoff
 }

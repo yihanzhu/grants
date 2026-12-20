@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"os"
 	"strings"
 	"time"
 
@@ -86,10 +87,10 @@ func (c *collector) checkRecognized() {
 	for _, p := range c.paths {
 		f := c.facts[p]
 		// A transcript with a tool call that has no readable timestamp may be as recent as
-		// any, so it counts as a session in the window. That call has no time, so it is not
-		// recognized as recent.
+		// any, so it counts as a session in the window, unless the file was last written
+		// before the window. That call has no time, so it is not recognized as recent.
 		undated := false
-		if f.End.IsZero() || f.End.Unix() >= cutoff {
+		if (f.End.IsZero() || f.End.Unix() >= cutoff) && modifiedSince(p, cutoff) {
 			for _, call := range f.Calls {
 				if call.Last == 0 {
 					undated = true
@@ -181,4 +182,11 @@ func (c *collector) noteDrift() {
 			c.note("warn", "Claude Code sessions from the last %d days hold no %s that grants recognizes, so use of those rules is not measured. Claude Code's transcript format may have changed.", days, t.what)
 		}
 	}
+}
+
+// modifiedSince reports whether a file was last written at or after the unix time cutoff.
+// A file that cannot be examined counts as written inside the window.
+func modifiedSince(path string, cutoff int64) bool {
+	info, err := os.Stat(path)
+	return err != nil || info.ModTime().Unix() >= cutoff
 }

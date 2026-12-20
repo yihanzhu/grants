@@ -1090,3 +1090,27 @@ func TestUnreadableTimestampsDoNotMakeRulesUnused(t *testing.T) {
 	mustContain(t, scan, "hold Bash commands with no timestamp", "hold file reads and edits with no timestamp", "hold commands with no timestamp")
 	sameFiles(t, h.files(t), original)
 }
+
+// An undated file that was last written before the window cannot hold recent use, so it
+// does not turn the kinds off for good: the rules stay measured.
+func TestOldUnreadableTimestampsLeaveRulesMeasured(t *testing.T) {
+	h := newHome(t)
+	oldTime := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	claude := filepath.Join(h.home, ".claude", "projects", "-work-app", "88888888-aaaa.jsonl")
+	put(t, claude, jline(obj{"type": "assistant", "uuid": "o1", "timestamp": "1780000000", "cwd": h.app, "sessionId": "88888888-aaaa",
+		"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": "o1", "name": "Bash", "input": obj{"command": "npm test"}}}}})+"\n")
+	codex := filepath.Join(h.home, ".codex", "sessions", "2026", "06", "01", "rollout-old.jsonl")
+	put(t, codex, strings.Join([]string{
+		fmt.Sprintf(`{"timestamp":"1780000000","type":"session_meta","payload":%s}`, jline(obj{"id": "s8", "cwd": h.app, "source": "cli"})),
+		fmt.Sprintf(`{"timestamp":"1780000001","type":"event_msg","payload":%s}`, jline(obj{"type": "item_completed", "thread_id": "s8", "item": obj{"type": "CommandExecution", "id": "u8", "status": "completed", "command": []string{"npm", "test"}, "cwd": h.app}})),
+	}, "\n")+"\n")
+	for _, p := range []string{claude, codex} {
+		if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustContain(t, out, `remove "Read(~/notes/**)"`, "prefix_rule")
+	_, scan, _ := run(t, "", "scan")
+	mustNotContain(t, scan, "no timestamp")
+}
