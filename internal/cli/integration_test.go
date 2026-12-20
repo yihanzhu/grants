@@ -945,3 +945,111 @@ func TestRevokeJournalTimeIsTheCommandStart(t *testing.T) {
 		t.Fatalf("journal has %d apply records, want 1", applied)
 	}
 }
+
+// README promises that the saved state holds no conversation text and only short
+// excerpts of commands and justifications. Plant unique markers in everything a session
+// holds, run grants and a revoke, and read every file in the state folder.
+func TestStateFolderHoldsNoConversationText(t *testing.T) {
+	h := newHome(t)
+	const (
+		inUser, inAssistant, inOutput = "zqmarkuser7", "zqmarkassistant7", "zqmarkoutput7"
+		inCodexUser, inCodexText      = "zqmarkcodexuser7", "zqmarkcodextext7"
+		inCodexOutput                 = "zqmarkcodexout7"
+		lateCommand, lateJustify      = "zqmarklatecmd7", "zqmarklatejust7"
+		earlyCommand                  = "zqmarkearlycmd7"  // inside the excerpt: proves the check can see the state
+		earlyJustify                  = "zqmarkearlyjust7" // the same for the Codex justification
+	)
+	// Each forbidden marker starts after the promised excerpt (120 characters of a command,
+	// 160 of a justification) even once the credential in front of it is cut down to
+	// "[redacted]", which is why the padding also counts the credential's length.
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	cmdPad := strings.Repeat("x", 120+len(token))
+	justPad := strings.Repeat("x", 160+len(token))
+
+	sid := "55555555-eeee"
+	rec := func(when, id string, extra obj) string {
+		r := obj{"timestamp": when, "uuid": id, "cwd": h.app, "sessionId": sid}
+		for k, v := range extra {
+			r[k] = v
+		}
+		return jline(r)
+	}
+	put(t, filepath.Join(h.home, ".claude", "projects", "-work-app", sid+".jsonl"), strings.Join([]string{
+		rec("2026-10-04T10:00:00Z", "m1", obj{"type": "user", "message": obj{"role": "user", "content": "please " + inUser}}),
+		rec("2026-10-04T10:00:01Z", "m2", obj{"type": "assistant", "message": obj{"role": "assistant", "content": []any{obj{"type": "text", "text": "sure " + inAssistant}}}}),
+		rec("2026-10-04T10:00:02Z", "lcu", obj{"type": "assistant", "message": obj{"role": "assistant", "content": []any{
+			obj{"type": "tool_use", "id": "lc1", "name": "Bash", "input": obj{"command": "echo " + earlyCommand + " " + token + " " + cmdPad + lateCommand}}}}}),
+		rec("2026-10-04T10:00:03Z", "m4", obj{"type": "user", "sourceToolAssistantUUID": "lcu",
+			"permissionDecision": obj{"decision": "accept", "source": "user_permanent"},
+			"message":            obj{"role": "user", "content": []any{obj{"type": "tool_result", "tool_use_id": "lc1", "content": "result " + inOutput}}}}),
+	}, "\n")+"\n")
+
+	rec2 := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	args, _ := json.Marshal(obj{"cmd": "make deploy", "sandbox_permissions": "require_escalated", "prefix_rule": []string{"make", "deploy"},
+		"justification": "needed to ship " + earlyJustify + " " + token + " " + justPad + lateJustify})
+	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "04", "rollout-b.jsonl"), strings.Join([]string{
+		rec2("2026-10-04T10:00:00.000Z", "session_meta", obj{"id": "s2", "cwd": h.app, "source": "cli"}),
+		rec2("2026-10-04T10:00:01.000Z", "response_item", obj{"type": "message", "role": "user", "content": []any{obj{"type": "input_text", "text": inCodexUser}}}),
+		rec2("2026-10-04T10:00:02.000Z", "response_item", obj{"type": "message", "role": "assistant", "content": []any{obj{"type": "output_text", "text": inCodexText}}}),
+		rec2("2026-10-04T10:00:03.000Z", "response_item", obj{"type": "function_call", "name": "exec_command", "call_id": "c9", "arguments": string(args)}),
+		rec2("2026-10-04T10:00:04.000Z", "response_item", obj{"type": "function_call_output", "call_id": "c9", "output": inCodexOutput}),
+	}, "\n")+"\n")
+
+	for _, args := range [][]string{{"scan"}, {}, {"list", "--all"}} {
+		if code, _, errs := run(t, "", args...); code != 0 {
+			t.Fatalf("grants %v: code %d: %s", args, code, errs)
+		}
+	}
+	old := stdinIsTerminal
+	stdinIsTerminal = func(io.Reader) bool { return true }
+	defer func() { stdinIsTerminal = old }()
+	if code, _, errs := run(t, "", "revoke", "--dead", "--yes"); code != 0 {
+		t.Fatalf("revoke: code %d: %s", code, errs)
+	}
+
+	if j, err := os.ReadFile(filepath.Join(h.state, "journal.jsonl")); err != nil || len(j) == 0 {
+		t.Fatalf("the revoke wrote no journal (%v); the revoke step tested nothing", err)
+	}
+	var state strings.Builder
+	files := 0
+	err := filepath.WalkDir(h.state, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if d.Name() == "backups" { // copies of settings files, by design
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		files++
+		state.Write(b)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if files < 3 {
+		t.Fatalf("state folder has only %d files; the check is not looking at the saved state", files)
+	}
+	all := state.String()
+	for _, control := range []string{earlyCommand, earlyJustify} {
+		if !strings.Contains(all, control) {
+			t.Fatalf("control: the short excerpt holding %q should be in the saved state", control)
+		}
+	}
+	if strings.Contains(all, "ghp_") || strings.Contains(all, token[4:]) {
+		t.Error("the saved state holds a credential from inside an excerpt")
+	}
+	for _, marker := range []string{inUser, inAssistant, inOutput, inCodexUser, inCodexText, inCodexOutput, lateCommand, lateJustify} {
+		if strings.Contains(all, marker) {
+			t.Errorf("the saved state holds %q", marker)
+		}
+	}
+}
