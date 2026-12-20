@@ -1,13 +1,10 @@
 package claude
 
 import (
-	"errors"
 	"io"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 )
 
 // trustKey returns the ~/.claude.json project entry that Claude Code uses for a session
@@ -16,8 +13,8 @@ import (
 //
 //  1. The key K is the canonical git root of cwd: the nearest ancestor (or cwd itself)
 //     that holds .git. For a linked worktree, whose .git is a file that points into
-//     <main>/.git/worktrees/, K is the main checkout, or the bare repository. Outside git, K is cwd. If K is
-//     trusted, that entry is used.
+//     <main>/.git/worktrees/ (or <bare>/worktrees/), K is the main checkout, or the bare
+//     repository. Outside git, K is cwd. If K is trusted, that entry is used.
 //  2. Otherwise Claude Code walks from cwd up through each parent and uses the first
 //     folder that is trusted. The walk ends after the nearest git root, or at "/" when
 //     cwd is outside git.
@@ -39,19 +36,12 @@ func trustKey(cwd string, trusted map[string]bool) string {
 }
 
 // trustKeyWith is trustKey with the git probe passed in, so that callers can remember it.
-func trustKeyWith(cwd string, trusted map[string]bool, probe func(dir string) (root, linked string, ok bool)) string {
+func trustKeyWith(cwd string, trusted map[string]bool, probe func(dir string) (root, linked string)) string {
 	if cwd == "" {
 		return ""
 	}
 	cwd = filepath.Clean(cwd)
-	root, linked, ok := probe(cwd)
-	if !ok {
-		// A .git probe failed for a reason other than "not there" (for example, macOS
-		// privacy blocks ~/Documents). Claude Code reads such a level as "no .git here",
-		// so the repository key is skipped and the walk has no git bound. That credits the
-		// nearest trusted folder at or above cwd, which errs toward "used".
-		root, linked = "", ""
-	}
+	root, linked := probe(cwd)
 	key := cwd
 	if root != "" {
 		key = root
@@ -78,25 +68,31 @@ func trustKeyWith(cwd string, trusted map[string]bool, probe func(dir string) (r
 	return ""
 }
 
+// gitEntry reports whether dir holds .git, and whether it is a file. Like Claude Code, it
+// reads a probe that fails for any reason (for example, macOS privacy blocks ~/Documents)
+// as "no .git here". Only a folder or a regular file counts.
+func gitEntry(dir string) (found, isFile bool) {
+	info, err := os.Lstat(filepath.Join(dir, ".git"))
+	if err != nil {
+		return false, false
+	}
+	return info.IsDir() || info.Mode().IsRegular(), info.Mode().IsRegular()
+}
+
 // repoRoot finds the nearest folder at or above dir that holds .git. When that .git is a
-// file of a linked worktree, linked is the main checkout. ok is false when a probe
-// failed for a reason other than a missing path (for example, no permission): then the
-// repository boundary cannot be told.
-func repoRoot(dir string) (root, linked string, ok bool) {
+// file of a linked worktree, linked is the main checkout or the bare repository. A level
+// whose probe fails is skipped, and the search goes on to the parent.
+func repoRoot(dir string) (root, linked string) {
 	for q := dir; ; {
-		info, err := os.Lstat(filepath.Join(q, ".git"))
-		switch {
-		case err == nil:
-			if info.Mode().IsRegular() {
+		if found, isFile := gitEntry(q); found {
+			if isFile {
 				linked = mainCheckout(q)
 			}
-			return q, linked, true
-		case !errors.Is(err, fs.ErrNotExist) && !errors.Is(err, syscall.ENOTDIR):
-			return "", "", false
+			return q, linked
 		}
 		up := filepath.Dir(q)
 		if up == q {
-			return "", "", true
+			return "", ""
 		}
 		q = up
 	}
@@ -147,8 +143,8 @@ func mainCheckout(dir string) string {
 	if filepath.Base(common) == ".git" {
 		return filepath.Dir(common)
 	}
-	if _, err := os.Lstat(filepath.Join(common, ".git")); !errors.Is(err, fs.ErrNotExist) {
-		return "" // a folder that holds .git (or cannot be told): the worktree folder is the root
+	if found, _ := gitEntry(common); found {
+		return "" // a folder that holds .git: the worktree folder is the root
 	}
 	return common // a bare repository
 }
@@ -209,19 +205,18 @@ func (c *collector) trustFor(dir string) func(cwd string) string {
 
 // probe is repoRoot with the answers remembered for the whole collection: what is on disk
 // does not depend on the grant being looked at.
-func (c *collector) probe(dir string) (root, linked string, ok bool) {
+func (c *collector) probe(dir string) (root, linked string) {
 	if r, found := c.repoMemo[dir]; found {
-		return r.root, r.linked, r.ok
+		return r.root, r.linked
 	}
-	root, linked, ok = repoRoot(dir)
+	root, linked = repoRoot(dir)
 	if c.repoMemo == nil {
 		c.repoMemo = map[string]repoInfo{}
 	}
-	c.repoMemo[dir] = repoInfo{root, linked, ok}
-	return root, linked, ok
+	c.repoMemo[dir] = repoInfo{root, linked}
+	return root, linked
 }
 
 type repoInfo struct {
 	root, linked string
-	ok           bool
 }

@@ -263,6 +263,28 @@ func TestTrustKeyWalksUpWhenAProbeIsDenied(t *testing.T) {
 		t.Errorf("trustKey = %q, want the folder itself %q", got, proj)
 	}
 
+	// A repository above the denied folder is still the git root: it is the key, and the
+	// walk stops there.
+	repo := filepath.Join(root, "repo")
+	locked := filepath.Join(repo, "locked")
+	lockedDeep := filepath.Join(locked, "proj", "src")
+	if err := os.MkdirAll(filepath.Join(repo, ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(lockedDeep, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(locked, 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(locked, 0o755) })
+	if got := trustKey(lockedDeep, map[string]bool{repo: true, locked: true}); got != repo {
+		t.Errorf("trustKey = %q, want the repository %q above the denied folder", got, repo)
+	}
+	if got := trustKey(lockedDeep, map[string]bool{root: true}); got != "" {
+		t.Errorf("trustKey = %q: the walk must stop at the repository", got)
+	}
+
 	// The same through usage: a session in the trusted folder must count.
 	c := &collector{
 		trusted: map[string]bool{proj: true},
