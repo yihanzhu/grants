@@ -14,27 +14,30 @@ if ! [[ "$version" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   echo "Usage: scripts/release.sh vX.Y.Z" >&2
   exit 2
 fi
-if [ -n "$(git status --porcelain)" ]; then
+dirty=$(git status --porcelain)
+if [ -n "$dirty" ]; then
   echo "release: the working tree has uncommitted changes" >&2
   exit 1
 fi
 
-git fetch --quiet origin main --tags
+git fetch --quiet origin "+refs/heads/main:refs/remotes/origin/main" --tags
 if git rev-parse --verify --quiet "refs/tags/$version" >/dev/null; then
   echo "release: tag $version already exists" >&2
   exit 1
 fi
 
-scripts/check-on-main.sh HEAD
+# Check and tag one commit, even if the checkout changes while the question is open.
+commit=$(git rev-parse --verify HEAD)
+scripts/check-on-main.sh "$commit"
 scripts/check.sh
 
 echo
-echo "About to tag $(git rev-parse --short HEAD) ($(git log -1 --format=%s)) as $version and push the tag."
+echo "About to tag ${commit:0:7} ($(git log -1 --format=%s "$commit")) as $version and push the tag."
 read -r -p "Push $version to origin? [y/N] " answer
 case "$answer" in
   y | Y | yes | YES) ;;
   *) echo "Cancelled."; exit 1 ;;
 esac
 
-git tag -a "$version" -m "$version"
+git tag -a "$version" -m "$version" "$commit"
 git push origin "refs/tags/$version"
