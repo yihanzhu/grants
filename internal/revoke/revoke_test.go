@@ -367,4 +367,13 @@ func TestDiff(t *testing.T) {
 			}
 		}
 	})
+	t.Run("multi-line private key is redacted", func(t *testing.T) {
+		key := "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----"
+		d := diff([]byte("a\n"+key+"\nb\n"), []byte("a\nb\n"))
+		for _, l := range d {
+			if strings.Contains(l, "MIIEvQ") {
+				t.Errorf("diff shows key body: %q", l)
+			}
+		}
+	})
 }

@@ -49,10 +49,11 @@ func OneLine(s string, n int) string {
 	return cut(strings.Join(strings.Fields(Redact(s)), " "), n)
 }
 
+// cut returns a copy, so a short excerpt does not keep a large source string alive.
 func cut(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
-		return s
+		return strings.Clone(s)
 	}
 	if n < 1 {
 		return ""

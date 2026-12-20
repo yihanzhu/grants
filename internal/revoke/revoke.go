@@ -196,8 +196,10 @@ func unwrapPath(err error) error {
 // diff lists the lines that differ between before and after as "- " and "+ " lines.
 // Lines are trimmed, redacted, and clipped; at most maxDiffLines are kept.
 func diff(before, after []byte) []string {
-	a := strings.Split(string(before), "\n")
-	b := strings.Split(string(after), "\n")
+	// Redact whole documents before splitting them, so a credential that spans lines
+	// (a PEM key) is still recognized.
+	a := strings.Split(risk.Redact(string(before)), "\n")
+	b := strings.Split(risk.Redact(string(after)), "\n")
 	pre := 0
 	for pre < len(a) && pre < len(b) && a[pre] == b[pre] {
 		pre++
@@ -210,8 +212,7 @@ func diff(before, after []byte) []string {
 	// A file kept on one line has the whole file in a single changed line. Show only
 	// the span that differs.
 	if len(rem) == 1 && len(add) == 1 && (len(rem[0]) > 120 || len(add[0]) > 120) {
-		// Redact before cutting, so a credential next to the change is not cut in two.
-		rem[0], add[0] = span(risk.Redact(rem[0]), risk.Redact(add[0]))
+		rem[0], add[0] = span(rem[0], add[0])
 	}
 	var out []string
 	for _, l := range rem {
