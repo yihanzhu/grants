@@ -362,7 +362,7 @@ func TestDiff(t *testing.T) {
 		before := pad + " " + token + " Bash(old:*) " + pad
 		after := pad + " " + token + " Bash(new:*) " + pad
 		for _, l := range diff([]byte(before), []byte(after)) {
-			if strings.Contains(l, "ghp_") {
+			if strings.Contains(l, "ghp_") || strings.Contains(l, "a1B2") {
 				t.Errorf("diff keeps part of a credential: %q", l)
 			}
 		}
