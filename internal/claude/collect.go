@@ -44,10 +44,7 @@ type collector struct {
 
 	blocked map[string]bool // project folders macOS or permissions would not let grants read
 
-	// unrecognized holds the tool families that have no recognized call in the sessions
-	// of the unused window although that window has sessions. Their rules cannot be
-	// measured: the transcript format may have changed.
-	unrecognized map[string]bool
+	drift driftState // tool families with no recognized call in the unused window
 }
 
 // Collect finds Claude Code grants, dates them from local history and measures use.
@@ -210,6 +207,7 @@ func span(ss []session) (from, to time.Time) {
 
 // finish adds the notes that need the whole picture. The merge step rates and orders the grants.
 func (c *collector) finish() {
+	c.noteDrift()
 	if len(c.blocked) > 0 {
 		c.note("warn", "%s could not be read (macOS privacy). Give your terminal Full Disk Access to include their settings.", model.Plural(len(c.blocked), "project folder", "project folders"))
 	}

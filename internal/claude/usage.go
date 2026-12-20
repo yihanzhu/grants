@@ -1,6 +1,7 @@
 package claude
 
 import (
+	"strings"
 	"time"
 
 	"github.com/yihanzhu/grants/internal/fsx"
@@ -14,7 +15,7 @@ import (
 func (c *collector) ruleUsage(rule string, base match.RuleBase, project string, after time.Time) model.Usage {
 	u := model.Usage{Since: c.oldest}
 	parsed := match.ParseClaudeRule(rule)
-	if c.unrecognized[match.ClaudeToolFamily(parsed.Tool)] {
+	if c.unmeasured(parsed) {
 		return u
 	}
 	keys, ok := match.ClaudeRuleKeys(parsed, base)
@@ -73,47 +74,79 @@ func (c *collector) countable(f *TranscriptFacts, project string, after time.Tim
 }
 
 // checkRecognized looks for a format change in the transcripts. When the unused window
-// holds sessions but no call of a tool family was recognized in them, the parser most
-// likely no longer understands that family, so use of its rules is not measured: it
-// would read "never used" for rules in daily use. A Bash call counts as recognized only
-// when its command gave keys, and a file tool call only when its path did.
+// holds sessions but no call of a tool family inside the window was recognized, the
+// parser most likely no longer understands that family, so use of its rules is not
+// measured: it would read "never used" for rules in daily use. A rule with a pattern
+// needs a call whose command or path gave keys; a bare rule needs only the tool name.
 func (c *collector) checkRecognized() {
-	cutoff := c.env.Now.Add(-c.env.UnusedAfter)
+	cutoff := c.env.Now.Add(-c.env.UnusedAfter).Unix()
 	bash, files := match.ToolKey("Bash"), map[match.Key]bool{}
 	for _, n := range []string{"Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit"} {
 		files[match.ToolKey(n)] = true
 	}
-	sessions := 0
-	seen := map[string]bool{}
+	c.drift = driftState{seenTool: map[string]bool{}, seenDetail: map[string]bool{}, hit: map[string]bool{}}
 	for _, p := range c.paths {
 		f := c.facts[p]
-		if f.End.Before(cutoff) {
+		if f.End.Unix() < cutoff {
 			continue
 		}
-		sessions++
+		c.drift.sessions++
 		for _, call := range f.Calls {
-			if len(call.Keys) < 2 {
-				continue // only the tool name: no detail was recognized
+			if call.Last <= cutoff { // the same boundary as unused() in core
+				continue
 			}
 			for _, k := range call.Keys {
+				fam := ""
 				switch {
 				case k == bash:
-					seen["Bash"] = true
+					fam = "Bash"
 				case files[k]:
-					seen["files"] = true
+					fam = "files"
+				default:
+					continue
+				}
+				c.drift.seenTool[fam] = true
+				if len(call.Keys) > 1 {
+					c.drift.seenDetail[fam] = true
 				}
 			}
 		}
 	}
-	if sessions == 0 {
-		return
+}
+
+// driftState records what checkRecognized found, and which families were left unmeasured.
+type driftState struct {
+	sessions   int // sessions in the unused window
+	seenTool   map[string]bool
+	seenDetail map[string]bool
+	hit        map[string]bool
+}
+
+// unmeasured reports whether use of a rule cannot be measured because its tool family
+// has no recognized call in a window that has sessions.
+func (c *collector) unmeasured(r match.ClaudeRule) bool {
+	fam := match.ClaudeToolFamily(r.Tool)
+	if fam == "" || c.drift.sessions == 0 {
+		return false
 	}
-	c.unrecognized = map[string]bool{}
+	spec := strings.TrimSpace(r.Spec)
+	seen := c.drift.seenDetail
+	if !r.HasSpec || spec == "*" || spec == "" {
+		seen = c.drift.seenTool
+	}
+	if seen[fam] {
+		return false
+	}
+	c.drift.hit[fam] = true
+	return true
+}
+
+// noteDrift adds one note for each tool family whose rules were left unmeasured.
+func (c *collector) noteDrift() {
+	days := int(c.env.UnusedAfter.Hours() / 24)
 	for _, t := range []struct{ fam, what string }{{"Bash", "Bash commands"}, {"files", "file reads and edits"}} {
-		fam, what := t.fam, t.what
-		if !seen[fam] {
-			c.unrecognized[fam] = true
-			c.note("warn", "Claude Code sessions from the last %d days hold no %s that grants recognizes, so use of those rules is not measured. Claude Code's transcript format may have changed.", int(c.env.UnusedAfter.Hours()/24), what)
+		if c.drift.hit[t.fam] {
+			c.note("warn", "Claude Code sessions from the last %d days hold no %s that grants recognizes, so use of those rules is not measured. Claude Code's transcript format may have changed.", days, t.what)
 		}
 	}
 }

@@ -802,3 +802,25 @@ func TestUnknownSessionShapeDoesNotMakeRulesUnused(t *testing.T) {
 	mustContain(t, scan, "hold no Bash commands that grants recognizes", "hold no commands that grants recognizes")
 	sameFiles(t, h.files(t), original)
 }
+
+// A recognized call from before the window does not prove that the format is still
+// understood: the unused window starts at 2026-07-15 in this fixture, and the only
+// recognized call is from June, while the later calls are in an unknown shape.
+func TestOldRecognizedCallDoesNotDisableTheDriftGuard(t *testing.T) {
+	h := newHome(t)
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "11111111-aaaa.jsonl")
+	old := jline(obj{"type": "assistant", "uuid": "t1", "timestamp": "2026-06-01T10:00:00Z", "cwd": h.app, "sessionId": "11111111-aaaa",
+		"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": "t1", "name": "Bash", "input": obj{"command": "npm test"}}}}})
+	unknown := jline(obj{"type": "assistant", "uuid": "t2", "timestamp": "2026-10-02T10:00:00Z", "cwd": h.app, "sessionId": "11111111-aaaa",
+		"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_call_v2", "id": "t2"}}}})
+	put(t, tr, old+"\n"+unknown+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustNotContain(t, out, "Bash(")
+}
+
+// With sessions that are all understood, scan shows no drift note.
+func TestNoDriftNoteWhenSessionsAreRecognized(t *testing.T) {
+	newHome(t)
+	_, out, _ := run(t, "", "scan")
+	mustNotContain(t, out, "may have changed")
+}
