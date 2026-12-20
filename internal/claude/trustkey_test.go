@@ -1,0 +1,120 @@
+package claude
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestTrustKeyFollowsClaudeCodeLookup pins the lookup that Claude Code makes at startup:
+// the canonical git root first, then a walk up to the nearest git root (or "/").
+func TestTrustKeyFollowsClaudeCodeLookup(t *testing.T) {
+	root := t.TempDir()
+	mk := func(parts ...string) string {
+		p := filepath.Join(append([]string{root}, parts...)...)
+		if err := os.MkdirAll(p, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	parent := mk("git")     // no .git: like ~/git
+	app := mk("git", "app") // a repository
+	mk("git", "app", ".git", "worktrees", "wt")
+	src := mk("git", "app", "src")       //
+	vendor := mk("git", "app", "vendor") // a repository nested in app
+	mk("git", "app", "vendor", ".git")
+	notes := mk("git", "notes")               // a plain folder
+	deep := mk("git", "notes", "deep")        //
+	other := mk("git", "other")               // an untrusted repository
+	mk("git", "other", ".git")                //
+	plain := mk("git", "plain")               // a plain folder trusted on its own
+	below := mk("git", "plain", "below", "x") //
+	wt := mk("elsewhere", "wt")               // a linked worktree of app
+	if err := os.WriteFile(filepath.Join(wt, ".git"), []byte("gitdir: "+filepath.Join(app, ".git", "worktrees", "wt")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wtSub := mk("elsewhere", "wt", "pkg")
+	lone := mk("lone") // a linked worktree whose main checkout has no entry; its own entry is trusted
+	if err := os.WriteFile(filepath.Join(lone, ".git"), []byte("gitdir: "+filepath.Join(root, "nowhere", ".git", "worktrees", "lone")+"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	trusted := map[string]bool{parent: true, app: true, plain: true, lone: true}
+	cases := []struct {
+		name, cwd, want string
+	}{
+		{"the folder itself", parent, parent},
+		{"a plain subfolder", notes, parent},
+		{"deeper in a plain subfolder", deep, parent},
+		{"the repository", app, app},
+		{"a subfolder of the repository", src, app},
+		{"a nested untrusted repository", vendor, ""},
+		{"an untrusted repository", other, ""},
+		{"a linked worktree", wt, app},
+		{"a subfolder of a linked worktree", wtSub, app},
+		{"below a trusted folder that is not a repository", below, plain},
+		{"a worktree with an unknown main checkout uses its own entry", lone, lone},
+		{"outside every trusted folder", filepath.Join(root, "else"), ""},
+		{"no folder", "", ""},
+	}
+	for _, tt := range cases {
+		if got := trustKey(tt.cwd, trusted); got != tt.want {
+			rel := func(p string) string { r, _ := filepath.Rel(root, p); return r }
+			t.Errorf("%s: trustKey(%s) = %q, want %q", tt.name, rel(tt.cwd), rel(got), rel(tt.want))
+		}
+	}
+
+	// An entry set to false is not in the set, and does not block a trusted parent.
+	if got := trustKey(notes, map[string]bool{parent: true}); got != parent {
+		t.Errorf("a false entry for notes blocked the parent: %q", got)
+	}
+	// The repository entry wins over a trusted folder inside the repository.
+	if got := trustKey(src, map[string]bool{app: true, src: true}); got != app {
+		t.Errorf("repo key lost to a child entry: %q", got)
+	}
+	// With only a child trusted, the walk finds it.
+	if got := trustKey(src, map[string]bool{src: true}); got != src {
+		t.Errorf("child entry not found: %q", got)
+	}
+	// A folder that is gone is looked up through its existing ancestors.
+	gone := filepath.Join(app, "src", "removed", "deeper")
+	if got := trustKey(gone, trusted); got != app {
+		t.Errorf("deleted subfolder of a live repository: %q, want %q", got, app)
+	}
+	// If the repository is gone too, the folder counts as outside git and the walk
+	// reaches the nearest trusted folder.
+	goneRepo := filepath.Join(parent, "vanished", "src")
+	if got := trustKey(goneRepo, trusted); got != parent {
+		t.Errorf("deleted repository: %q, want %q", got, parent)
+	}
+}
+
+// Usage and dating both go through the same lookup: a session counts for the entry that
+// Claude Code would use, and for no other.
+func TestTrustUsageCountsOnlyTheEntryClaudeCodeUses(t *testing.T) {
+	root := t.TempDir()
+	parent, app := filepath.Join(root, "git"), filepath.Join(root, "git", "app")
+	notes := filepath.Join(root, "git", "notes")
+	for _, d := range []string{filepath.Join(app, ".git"), notes} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	end := ts("2026-09-10T10:00:00Z")
+	c := &collector{
+		trusted:   map[string]bool{parent: true, app: true},
+		trustMemo: map[string]string{},
+		paths:     []string{"a", "b", "c"},
+		facts: map[string]*TranscriptFacts{
+			"a": {Cwd: app, SessionID: "a", End: end},
+			"b": {Cwd: notes, SessionID: "b", End: end},
+			"c": {Cwd: parent, SessionID: "c", End: end},
+		},
+	}
+	if got := c.trustUsage(parent, ts("2026-01-01T00:00:00Z")).Count; got != 2 {
+		t.Errorf("parent usage = %d, want 2 (not the repository's session)", got)
+	}
+	if got := c.trustUsage(app, ts("2026-01-01T00:00:00Z")).Count; got != 1 {
+		t.Errorf("app usage = %d, want 1", got)
+	}
+}

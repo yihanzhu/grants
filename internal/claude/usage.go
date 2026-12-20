@@ -47,7 +47,7 @@ func (c *collector) trustUsage(dir string, after time.Time) model.Usage {
 	sessions := map[string]bool{}
 	for _, p := range c.paths {
 		f := c.facts[p]
-		if !c.countable(f, dir, after) {
+		if c.trustFor(f.Cwd) != dir || !(after.IsZero() || !f.End.Before(after)) {
 			continue
 		}
 		id := f.SessionID
