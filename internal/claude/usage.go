@@ -85,16 +85,24 @@ func (c *collector) checkRecognized() {
 	c.drift = driftState{seenTool: map[string]bool{}, seenDetail: map[string]bool{}, hit: map[string]bool{}, undated: map[string]bool{}, undatedHit: map[string]bool{}}
 	for _, p := range c.paths {
 		f := c.facts[p]
-		// A transcript with tool calls but no readable timestamp may be as recent as any,
-		// so it counts as a session in the window. Its calls have no time, so none of them
-		// is recognized as recent.
-		undated := f.End.IsZero() && len(f.Calls) > 0
+		// A transcript with a tool call that has no readable timestamp may be as recent as
+		// any, so it counts as a session in the window. That call has no time, so it is not
+		// recognized as recent.
+		undated := false
+		if f.End.IsZero() || f.End.Unix() >= cutoff {
+			for _, call := range f.Calls {
+				if call.Last == 0 {
+					undated = true
+					break
+				}
+			}
+		}
 		if f.End.Unix() < cutoff && !undated {
 			continue
 		}
 		c.drift.sessions++
 		for _, call := range f.Calls {
-			if undated {
+			if undated && call.Last == 0 {
 				for _, k := range call.Keys {
 					switch {
 					case k == bash:

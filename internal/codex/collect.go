@@ -295,10 +295,18 @@ func (c *collector) checkRecognized() {
 	sessions, recognized := 0, false
 	for i := range c.sessions {
 		f := &c.sessions[i].F
-		// A rollout with commands but no readable timestamp may be as recent as any, so it
-		// counts as a session in the window. Its commands have no time, so none of them is
+		// A rollout with a command that has no readable timestamp may be as recent as any,
+		// so it counts as a session in the window. That command has no time, so it is not
 		// recognized as recent.
-		undated := f.End.IsZero() && len(f.Usage) > 0
+		undated := false
+		if f.End.IsZero() || f.End.Unix() >= cutoff {
+			for _, u := range f.Usage {
+				if u.Last == 0 {
+					undated = true
+					break
+				}
+			}
+		}
 		if undated {
 			c.undated = true
 		}
