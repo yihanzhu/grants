@@ -18,11 +18,15 @@ import (
 // depend on code that has no version number of its own (match, risk.Redact). It is
 // empty for builds with no version information, such as go test; those rely on the
 // hand-set version passed to Open.
-var buildID = buildIdentity()
+var buildID = readBuildIdentity()
 
-func buildIdentity() string {
-	bi, ok := debug.ReadBuildInfo()
-	if !ok {
+func readBuildIdentity() string {
+	bi, _ := debug.ReadBuildInfo()
+	return buildIdentity(bi)
+}
+
+func buildIdentity(bi *debug.BuildInfo) string {
+	if bi == nil {
 		return ""
 	}
 	id := bi.Main.Version

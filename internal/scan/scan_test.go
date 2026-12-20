@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime/debug"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -365,5 +366,31 @@ func TestCacheIsNotReusedAcrossBuilds(t *testing.T) {
 	_, st = Run(openCache(t, dir, 1), files, Options{}, "s", counter(&calls))
 	if st.Cached != 0 || st.Scanned != 3 {
 		t.Fatalf("another build must not reuse the cache: %+v", st)
+	}
+}
+
+func TestBuildIdentity(t *testing.T) {
+	set := func(kv ...string) []debug.BuildSetting {
+		var out []debug.BuildSetting
+		for i := 0; i < len(kv); i += 2 {
+			out = append(out, debug.BuildSetting{Key: kv[i], Value: kv[i+1]})
+		}
+		return out
+	}
+	cases := []struct {
+		name string
+		bi   *debug.BuildInfo
+		want string
+	}{
+		{"no build info", nil, ""},
+		{"go test", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, ""},
+		{"go install", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.2"}}, "v0.1.2"},
+		{"vcs build", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.2"}, Settings: set("vcs.revision", "abc", "vcs.modified", "false")}, "v0.1.2@abc"},
+		{"dirty vcs build", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}, Settings: set("vcs.revision", "abc", "vcs.modified", "true")}, "@abc+dirty"},
+	}
+	for _, c := range cases {
+		if got := buildIdentity(c.bi); got != c.want {
+			t.Errorf("%s: buildIdentity = %q, want %q", c.name, got, c.want)
+		}
 	}
 }
