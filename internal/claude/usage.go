@@ -15,11 +15,8 @@ import (
 func (c *collector) ruleUsage(rule string, base match.RuleBase, project string, after time.Time) model.Usage {
 	u := model.Usage{Since: c.oldest}
 	parsed := match.ParseClaudeRule(rule)
-	if c.unmeasured(parsed) {
-		return u
-	}
 	keys, ok := match.ClaudeRuleKeys(parsed, base)
-	if !ok {
+	if !ok || c.unmeasured(parsed) {
 		return u
 	}
 	u.Known = true
