@@ -423,8 +423,8 @@ func TestTrustRevokeWarnsWhenAnAncestorStillTrusts(t *testing.T) {
 	rep := Collect(env, scan.Options{})
 
 	note := func(dir string) string { return find(t, rep, model.KindTrust, model.ScopeUser, dir).RevokeNote }
-	const outside = "The project allow rules, hooks and project MCP servers of this folder turn off."
-	const inside = "so this revoke does not turn any of them off."
+	const outside = " The project allow rules and hooks of this folder turn off. Its project MCP servers need approval again, unless your user settings approve them."
+	const inside = " The project allow rules, hooks and project MCP servers belong to the repository root (the main checkout, for a linked worktree), so this revoke changes none of them."
 	for _, tt := range []struct {
 		name, dir, through, tail string
 	}{

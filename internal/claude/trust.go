@@ -202,9 +202,10 @@ func (c *collector) jsonBackups() []jsonBackup {
 
 // ancestorTrustNote warns when revoking the trust of dir would not stop Claude Code from
 // trusting it: with dir left out, the lookup of Claude Code still finds a trusted folder
-// (the repository root, or a parent inside the repository). What else turns off depends
-// on where dir is. Outside git, the settings that need trust (project allow rules, hooks,
-// project MCP servers) are keyed by the folder itself, so they turn off. Inside a
+// (the repository root, a parent inside the repository, or a parent outside git). What
+// else turns off depends on where dir is. Outside git, the settings that need trust (project allow rules, hooks,
+// project MCP servers) are keyed by the folder itself: the allow rules and hooks turn off,
+// and the MCP servers need approval again unless the user settings approve them. Inside a
 // repository they are keyed by the repository root (the main checkout, for a linked
 // worktree), so none of them turns off.
 func (c *collector) ancestorTrustNote(dir string) string {
@@ -218,9 +219,9 @@ func (c *collector) ancestorTrustNote(dir string) string {
 	if key == "" {
 		return ""
 	}
-	tail := " The project allow rules, hooks and project MCP servers of this folder turn off."
+	tail := " The project allow rules and hooks of this folder turn off. Its project MCP servers need approval again, unless your user settings approve them."
 	if root, _ := c.probe(dir); root != "" {
-		tail = " Those settings belong to the repository root (the main checkout, for a linked worktree), so this revoke does not turn any of them off."
+		tail = " The project allow rules, hooks and project MCP servers belong to the repository root (the main checkout, for a linked worktree), so this revoke changes none of them."
 	}
 	return fmt.Sprintf(" Claude Code will still trust %s through %s while that folder stays trusted, so its trust dialog stays skipped.%s", c.homeRel(dir), c.homeRel(key), tail)
 }
