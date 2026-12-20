@@ -16,8 +16,8 @@ import (
 // buildID names this build: the module version and the commit it was built from.
 // A cache written by another build is not reused, because the cached facts also
 // depend on code that has no version number of its own (match, risk.Redact). It is
-// empty for builds with no version information, such as go test; those rely on the
-// hand-set version passed to Open.
+// empty for builds with no version information, such as go test. Those, and builds of
+// uncommitted edits at the same commit, rely on the hand-set version passed to Open.
 var buildID = readBuildIdentity()
 
 func readBuildIdentity() string {

@@ -367,6 +367,20 @@ func TestCacheIsNotReusedAcrossBuilds(t *testing.T) {
 	if st.Cached != 0 || st.Scanned != 3 {
 		t.Fatalf("another build must not reuse the cache: %+v", st)
 	}
+
+	// A cache saved by a build with no identity is not reused by a build that has one.
+	dir2, files2, _ := setup(t)
+	buildID = ""
+	c = openCache(t, dir2, 1)
+	Run(c, files2, Options{}, "s", counter(&calls))
+	if err := c.Save(); err != nil {
+		t.Fatal(err)
+	}
+	buildID = "v1.0.0@aaa"
+	_, st = Run(openCache(t, dir2, 1), files2, Options{}, "s", counter(&calls))
+	if st.Cached != 0 || st.Scanned != 3 {
+		t.Fatalf("a cache without a build identity must not be reused: %+v", st)
+	}
 }
 
 func TestBuildIdentity(t *testing.T) {
@@ -386,7 +400,7 @@ func TestBuildIdentity(t *testing.T) {
 		{"go test", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}}, ""},
 		{"go install", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.2"}}, "v0.1.2"},
 		{"vcs build", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.2"}, Settings: set("vcs.revision", "abc", "vcs.modified", "false")}, "v0.1.2@abc"},
-		{"dirty vcs build", &debug.BuildInfo{Main: debug.Module{Version: "(devel)"}, Settings: set("vcs.revision", "abc", "vcs.modified", "true")}, "@abc+dirty"},
+		{"dirty vcs build", &debug.BuildInfo{Main: debug.Module{Version: "v0.1.3-0.20261220164711-abc+dirty"}, Settings: set("vcs.revision", "abc", "vcs.modified", "true")}, "v0.1.3-0.20261220164711-abc+dirty@abc+dirty"},
 	}
 	for _, c := range cases {
 		if got := buildIdentity(c.bi); got != c.want {
