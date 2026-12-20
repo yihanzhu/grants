@@ -77,7 +77,7 @@ type collector struct {
 	files         []ruleFile
 	noCommands    bool     // the unused window has sessions but no recognized command
 	noCommandsHit bool     // a rule was left unmeasured for that reason
-	undated       bool     // a rollout holds commands but no readable timestamp
+	undated       bool     // a command has no readable timestamp, in a rollout written inside the window
 	undatedHit    bool     // a rule was left unmeasured for that reason
 	blocked       []string // trusted folders whose rules folder macOS would not let us read
 	sessions      []session

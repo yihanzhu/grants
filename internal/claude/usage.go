@@ -141,7 +141,7 @@ type driftState struct {
 	seenTool   map[string]bool
 	seenDetail map[string]bool
 	hit        map[string]bool
-	undated    map[string]bool // families with calls in a transcript that has no readable timestamp
+	undated    map[string]bool // families with a call that has no readable timestamp, in a transcript written inside the window
 	undatedHit map[string]bool
 }
 

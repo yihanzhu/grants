@@ -1167,3 +1167,22 @@ func TestUndatedFileCallLeavesBashMeasured(t *testing.T) {
 	mustContain(t, scan, "hold file reads and edits with no timestamp")
 	mustNotContain(t, scan, "hold Bash commands with no timestamp")
 }
+
+// Only undated Codex sessions are in the window, so no command is recognized either. The
+// note names the real cause: commands with no timestamp, not commands grants does not know.
+func TestUndatedCodexSessionsNameTheRightNote(t *testing.T) {
+	h := newHome(t)
+	if err := os.Remove(filepath.Join(h.home, ".codex", "sessions", "2026", "06", "01", "rollout-a.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "06", "rollout-undated.jsonl"), strings.Join([]string{
+		rec("1790000000", "session_meta", obj{"id": "s6", "cwd": h.app, "source": "cli"}),
+		rec("1790000001", "event_msg", obj{"type": "item_completed", "thread_id": "s6", "item": obj{"type": "CommandExecution", "id": "u6", "status": "completed", "command": []string{"npm", "test"}, "cwd": h.app}}),
+	}, "\n")+"\n")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold commands with no timestamp")
+	mustNotContain(t, scan, "hold no commands that grants recognizes")
+}
