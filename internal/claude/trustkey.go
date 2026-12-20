@@ -147,14 +147,17 @@ func mainCheckout(dir string) string {
 	if filepath.Base(common) == ".git" {
 		return filepath.Dir(common)
 	}
-	if _, err := os.Lstat(filepath.Join(common, ".git")); err == nil {
-		return "" // a bare-looking folder that holds .git: the worktree folder is the root
+	if _, err := os.Lstat(filepath.Join(common, ".git")); !errors.Is(err, fs.ErrNotExist) {
+		return "" // a folder that holds .git (or cannot be told): the worktree folder is the root
 	}
 	return common // a bare repository
 }
 
 // readSmall reads a git pointer file: one short line.
 func readSmall(path string) (string, bool) {
+	if info, err := os.Stat(path); err != nil || !info.Mode().IsRegular() {
+		return "", false // a pipe or a device could block the read
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		return "", false

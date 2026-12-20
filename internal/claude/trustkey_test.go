@@ -1,9 +1,12 @@
 package claude
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -250,6 +253,9 @@ func TestTrustKeyWalksUpWhenAProbeIsDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { os.Chmod(docs, 0o755) })
+	if _, err := os.Lstat(filepath.Join(proj, ".git")); err == nil || errors.Is(err, fs.ErrNotExist) {
+		t.Skip("this file system still lets the test folder be searched")
+	}
 	if got := trustKey(deep, map[string]bool{docs: true}); got != docs {
 		t.Errorf("trustKey = %q, want the trusted parent %q", got, docs)
 	}
@@ -302,7 +308,7 @@ func TestTrustKeyUsesTheFolderForAnUnreadableWorktreeFile(t *testing.T) {
 // folder that only an old backup trusted does not either.
 func TestCollectTrustLookupUsesOnlyCurrentTrueEntries(t *testing.T) {
 	env := bareEnv(t)
-	parent := "/work/proj"
+	parent := filepath.Join(t.TempDir(), "work", "proj") // folders that do not exist: no .git anywhere
 	notes, kept := parent+"/notes", parent+"/kept"
 	writeFile(t, env.ClaudeJSON, js(m{"projects": m{
 		parent: m{"hasTrustDialogAccepted": true},
@@ -338,5 +344,27 @@ func TestTrustForIgnoresAnEmptyFolder(t *testing.T) {
 	c := &collector{trusted: map[string]bool{"/x": true}}
 	if got := c.trustFor("/x")(""); got != "" {
 		t.Errorf("empty cwd resolved to %q", got)
+	}
+}
+
+// A commondir that is a pipe must not block the lookup.
+func TestMainCheckoutDoesNotBlockOnAPipe(t *testing.T) {
+	root := t.TempDir()
+	wt := filepath.Join(root, "wt")
+	admin := linkWorktree(t, filepath.Join(root, "main", ".git"), "wt", wt)
+	pipe := filepath.Join(admin, "commondir")
+	os.Remove(pipe)
+	if err := syscall.Mkfifo(pipe, 0o644); err != nil {
+		t.Skip("no named pipes here")
+	}
+	done := make(chan string, 1)
+	go func() { done <- mainCheckout(wt) }()
+	select {
+	case got := <-done:
+		if got != "" {
+			t.Errorf("mainCheckout = %q, want the folder itself", got)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("mainCheckout blocked on a pipe")
 	}
 }
