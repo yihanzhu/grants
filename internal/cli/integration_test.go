@@ -1200,11 +1200,13 @@ func TestRevokeTrustWarnsAboutATrustedAncestor(t *testing.T) {
 		jstr(sub)+": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}\n")
 	id := h.id(t, ids(t), "claude-code", "trust", sub)
 
+	subTilde := "~" + strings.TrimPrefix(sub, h.home)
+	appTilde := "~" + strings.TrimPrefix(h.app, h.home)
+	warning := "will still trust " + subTilde + " through " + appTilde + " while that folder stays trusted"
 	_, shown, _ := run(t, "", "show", id)
-	mustContain(t, shown, "will still trust this folder through")
+	mustContain(t, shown, warning)
 	_, out, _ := run(t, "", "revoke", id, "--dry-run")
-	mustContain(t, out, "set hasTrustDialogAccepted to false", "will still trust this folder through")
-	mustContain(t, out, "only settings that need this exact folder turn off")
+	mustContain(t, out, "set hasTrustDialogAccepted to false", warning)
 
 	old := stdinIsTerminal
 	stdinIsTerminal = func(io.Reader) bool { return true }
@@ -1214,7 +1216,7 @@ func TestRevokeTrustWarnsAboutATrustedAncestor(t *testing.T) {
 		t.Fatalf("revoke: code %d: %s", code, errs)
 	}
 	_, after, ok := strings.Cut(out, "Revoked")
-	if !ok || !strings.Contains(after, "will still trust this folder through") {
+	if !ok || !strings.Contains(after, warning) {
 		t.Errorf("the result after the Revoked line has no warning:\n%s", out)
 	}
 	var cj struct {
@@ -1230,4 +1232,24 @@ func TestRevokeTrustWarnsAboutATrustedAncestor(t *testing.T) {
 		t.Errorf("want the child revoked and the parent still trusted:\n%s", doc)
 	}
 
+}
+
+// The note names a trusted parent as it is, but a control character in the path must not
+// reach the terminal through show.
+func TestShowCleansControlCharactersInTheTrustWarning(t *testing.T) {
+	h := newHome(t)
+	parent := filepath.Join(h.home, "par\x1b[31ment")
+	child := filepath.Join(parent, "child")
+	if err := os.MkdirAll(child, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	put(t, h.claudeJSON, "{\n  \"firstStartTime\": \"2026-05-01T00:00:00Z\",\n  \"projects\": {\n    "+
+		jstr(parent)+": {\n      \"hasTrustDialogAccepted\": true\n    },\n    "+
+		jstr(child)+": {\n      \"hasTrustDialogAccepted\": true\n    }\n  }\n}\n")
+	id := h.id(t, ids(t), "claude-code", "trust", child)
+	_, shown, _ := run(t, "", "show", id)
+	mustContain(t, shown, "will still trust", `par\x1b[31ment`)
+	if strings.Contains(shown, "\x1b") {
+		t.Errorf("show printed a raw escape character:\n%q", shown)
+	}
 }

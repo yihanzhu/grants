@@ -413,23 +413,35 @@ func TestTrustRevokeWarnsWhenAnAncestorStillTrusts(t *testing.T) {
 	inner := mk("above", "inner")       // a repository root under a trusted folder
 	mk("above", "inner", ".git")        //
 	alone := mk("alone")                // trusted, with no trusted ancestor
+	wt := mk("elsewhere", "wt")         // a linked worktree of repo, trusted too
+	linkWorktree(t, filepath.Join(repo, ".git"), "wt", wt)
 	trust := m{}
-	for _, d := range []string{plain, plainChild, repo, repoSub, above, inner, alone} {
+	for _, d := range []string{plain, plainChild, repo, repoSub, above, inner, alone, wt} {
 		trust[d] = m{"hasTrustDialogAccepted": true}
 	}
 	writeFile(t, env.ClaudeJSON, js(m{"projects": trust}))
 	rep := Collect(env, scan.Options{})
 
 	note := func(dir string) string { return find(t, rep, model.KindTrust, model.ScopeUser, dir).RevokeNote }
+	const outside = "The project allow rules, hooks and project MCP servers of this folder turn off."
+	const inside = "so this revoke does not turn any of them off."
 	for _, tt := range []struct {
-		name, dir, through string
+		name, dir, through, tail string
 	}{
-		{"a trusted parent that is not a repository", plainChild, plain},
-		{"a trusted repository root", repoSub, repo},
+		{"a trusted parent that is not a repository", plainChild, plain, outside},
+		{"a trusted repository root", repoSub, repo, inside},
+		{"a linked worktree whose main checkout is trusted", wt, repo, inside},
 	} {
 		n := note(tt.dir)
-		if !strings.Contains(n, "will still trust this folder through "+tt.through) {
-			t.Errorf("%s: note = %q, want a warning naming %s", tt.name, n, tt.through)
+		want := "Claude Code will still trust " + tt.dir + " through " + tt.through + " while that folder stays trusted"
+		if !strings.Contains(n, want) {
+			t.Errorf("%s: note = %q, want it to contain %q", tt.name, n, want)
+		}
+		if !strings.Contains(n, tt.tail) {
+			t.Errorf("%s: note = %q, want it to hold %q", tt.name, n, tt.tail)
+		}
+		if tt.tail == outside && strings.Contains(n, inside) || tt.tail == inside && strings.Contains(n, outside) {
+			t.Errorf("%s: the note holds the wrong case: %q", tt.name, n)
 		}
 		if !strings.Contains(n, trustRevokeMsg) {
 			t.Errorf("%s: the usual note is gone: %q", tt.name, n)

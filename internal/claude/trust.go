@@ -202,8 +202,11 @@ func (c *collector) jsonBackups() []jsonBackup {
 
 // ancestorTrustNote warns when revoking the trust of dir would not stop Claude Code from
 // trusting it: with dir left out, the lookup of Claude Code still finds a trusted folder
-// (the repository root, or a parent inside the repository). Only settings that need the
-// exact folder then turn off, such as the allow rules of the project.
+// (the repository root, or a parent inside the repository). What else turns off depends
+// on where dir is. Outside git, the settings that need trust (project allow rules, hooks,
+// project MCP servers) are keyed by the folder itself, so they turn off. Inside a
+// repository they are keyed by the repository root (the main checkout, for a linked
+// worktree), so none of them turns off.
 func (c *collector) ancestorTrustNote(dir string) string {
 	rest := make(map[string]bool, len(c.trusted))
 	for p := range c.trusted {
@@ -215,10 +218,19 @@ func (c *collector) ancestorTrustNote(dir string) string {
 	if key == "" {
 		return ""
 	}
+	tail := " The project allow rules, hooks and project MCP servers of this folder turn off."
+	if root, _ := c.probe(dir); root != "" {
+		tail = " Those settings belong to the repository root (the main checkout, for a linked worktree), so this revoke does not turn any of them off."
+	}
+	return fmt.Sprintf(" Claude Code will still trust %s through %s while that folder stays trusted, so its trust dialog stays skipped.%s", c.homeRel(dir), c.homeRel(key), tail)
+}
+
+// homeRel writes a path under the home folder with a leading "~".
+func (c *collector) homeRel(p string) string {
 	if c.env.Home != "" {
-		if rel, err := filepath.Rel(c.env.Home, key); err == nil && filepath.IsLocal(rel) {
-			key = filepath.Join("~", rel)
+		if rel, err := filepath.Rel(c.env.Home, p); err == nil && filepath.IsLocal(rel) {
+			return filepath.Join("~", rel)
 		}
 	}
-	return fmt.Sprintf(" Claude Code will still trust this folder through %s while that folder stays trusted, so its trust dialog stays skipped; only settings that need this exact folder turn off.", key)
+	return p
 }
