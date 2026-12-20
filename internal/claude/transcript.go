@@ -18,7 +18,7 @@ import (
 // version whenever the facts or the way they are computed change.
 const (
 	transcriptCacheName    = "claude-transcripts"
-	transcriptCacheVersion = 3
+	transcriptCacheVersion = 4
 )
 
 // Use counts how often history matched one usage key.
@@ -96,9 +96,9 @@ var (
 const recentCap = 512
 
 type recentUse struct {
-	name  string
-	keys  []match.Key
-	short string
+	name string
+	keys []match.Key
+	text string
 }
 
 type extractor struct {
@@ -237,7 +237,7 @@ func (x *extractor) toolUse(line []byte, t time.Time) {
 		use.FilePath = firstNonEmpty(in.FilePath, in.NotebookPath, in.Path)
 		keys := match.ClaudeToolKeys(use)
 		x.count(b.ID, keys, t)
-		ref := recentUse{name: b.Name, keys: keys, short: shorten(firstNonEmpty(in.Command, use.FilePath, in.URL), 400)}
+		ref := recentUse{name: b.Name, keys: keys, text: risk.OneLine(firstNonEmpty(in.Command, use.FilePath, in.URL), 120)}
 		x.remember(b.ID, ref)
 		x.remember(rec.UUID, ref)
 	}
@@ -316,7 +316,7 @@ func (x *extractor) decision(line []byte, t time.Time) {
 	x.f.Decisions = append(x.f.Decisions, Decision{
 		T:       t,
 		Tool:    ref.name,
-		Summary: shorten(risk.Redact(ref.short), 120),
+		Summary: ref.text,
 		Keys:    ref.keys,
 	})
 }
@@ -533,16 +533,4 @@ func firstNonEmpty(ss ...string) string {
 		}
 	}
 	return ""
-}
-
-// shorten cuts s to at most n runes.
-func shorten(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n])
 }

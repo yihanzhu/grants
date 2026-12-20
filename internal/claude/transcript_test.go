@@ -281,3 +281,23 @@ func usageOf(f TranscriptFacts) map[match.Key]Use {
 	countCalls(u, f.Calls, nil)
 	return u
 }
+
+// The stored excerpt is redacted before it is cut, so a credential that straddles the
+// cut of a long command leaves no piece behind.
+func TestDecisionSummaryRedactsBeforeCutting(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	cmd := "echo password=" + strings.Repeat("p", 330) + " "
+	cmd += strings.Repeat("x", 394-len(cmd)) + " " + token + " tail"
+	f := extractLines(t,
+		toolUseLine("2026-09-10T10:00:00Z", tProj, tSession, "a1", "t1", "Bash", m{"command": cmd}),
+		resultLine("2026-09-10T10:00:30Z", tProj, tSession, "r1", nil, m{
+			"permissionDecision": m{"decision": "accept", "source": "user_permanent"}, "sourceToolAssistantUUID": "a1",
+		}),
+	)
+	if len(f.Decisions) != 1 {
+		t.Fatalf("decisions = %+v", f.Decisions)
+	}
+	if got := f.Decisions[0].Summary; strings.Contains(got, "ghp_") || strings.Contains(got, "pppp") {
+		t.Errorf("summary keeps part of a credential: %q", got)
+	}
+}
