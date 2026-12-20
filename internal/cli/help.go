@@ -63,6 +63,10 @@ Flags:
 Removes grants from the agent config files. grants shows the plan, then asks.
 Each file is backed up first. grants undo puts the files back.
 
+A grant whose use is unknown is never picked by --unused. This includes a kind of rule
+when a history file written inside the window holds a call of that kind with no readable
+timestamp.
+
 The selectors pick active grants that grants can edit. They combine with each other
 and with ids; a grant that matches several is revoked once.
 

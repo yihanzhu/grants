@@ -93,7 +93,7 @@ Every command also takes `--no-color`, `--unused <days>` (default 90, at most 36
 
 - **Grants.** A grant is a rule (an allowed command or tool) or a trusted folder. Each one is `active`, `gone` (seen before, removed since) or `unknown` (the file that may hold it cannot be read).
 - **Dating.** Agents do not record when you approved something. grants rebuilds the date from the agent's own history: settings backups, session snapshots, first sessions in a folder and file times. It also keeps its own record from the first run on. A date can be a range or an estimate (`~`). When no history shows a lower bound, `grants log` lists the grant under "Dates unknown" with the day it was first seen.
-- **Usage.** grants matches each command and tool call in history against your rules. It matches with hashed keys and does not keep your command history. A grant is flagged `unused` when history covers the whole window and nothing matched.
+- **Usage.** grants matches each command and tool call in history against your rules. It matches with hashed keys and does not keep your command history. A grant is flagged `unused` when history covers the whole window and nothing matched. A kind of rule has unknown use, and is not flagged, when a history file written inside the window holds a call of that kind with no readable timestamp.
 - **Risk.** Each grant is `high`, `medium` or `low`, with reasons. A trusted folder that holds three or more projects is broad: high for Codex, medium for Claude Code. Flags: `dead-path`, `one-off`, `unused`, `secret`, `committed`.
 
 The full design is in [docs/design.md](docs/design.md).

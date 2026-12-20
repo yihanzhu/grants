@@ -1057,3 +1057,132 @@ func TestStateFolderHoldsNoConversationText(t *testing.T) {
 		}
 	}
 }
+
+// Old and new transcripts sit side by side, and the new ones write a timestamp in a
+// format grants cannot read. Those sessions have tool calls, so they count as sessions
+// in the window; no call in the window was recognized, so the rules in daily use must not
+// read "never used".
+func TestUnreadableTimestampsDoNotMakeRulesUnused(t *testing.T) {
+	h := newHome(t)
+	original := h.files(t)
+	newCall := func(id, when string, name string, in obj) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "77777777-aaaa",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": id, "name": name, "input": in}}}})
+	}
+	put(t, filepath.Join(h.home, ".claude", "projects", "-work-app", "77777777-aaaa.jsonl"), strings.Join([]string{
+		newCall("n1", "1790000000", "Bash", obj{"command": "npm test"}),
+		newCall("n2", "1790000100", "Read", obj{"file_path": filepath.Join(h.home, "notes", "a.md")}),
+	}, "\n")+"\n")
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "06", "rollout-new.jsonl"), strings.Join([]string{
+		rec("1790000000", "session_meta", obj{"id": "s9", "cwd": h.app, "source": "cli"}),
+		rec("1790000100", "event_msg", obj{"type": "item_completed", "thread_id": "s9", "item": obj{"type": "CommandExecution", "id": "u9", "status": "completed", "command": []string{"npm", "test"}, "cwd": h.app}}),
+	}, "\n")+"\n")
+
+	code, out, errs := run(t, "", "revoke", "--unused", "--dry-run")
+	if code != 0 {
+		t.Fatalf("code=%d %q", code, errs)
+	}
+	mustNotContain(t, out, `remove "Bash(`, `remove "Read(`, "prefix_rule")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold Bash commands with no timestamp", "hold file reads and edits with no timestamp", "hold commands with no timestamp")
+	sameFiles(t, h.files(t), original)
+}
+
+// An undated file that was last written before the window cannot hold recent use, so it
+// does not turn the kinds off for good: the rules stay measured.
+func TestOldUnreadableTimestampsLeaveRulesMeasured(t *testing.T) {
+	h := newHome(t)
+	oldTime := time.Date(2026, 6, 1, 10, 0, 0, 0, time.UTC)
+	claude := filepath.Join(h.home, ".claude", "projects", "-work-app", "88888888-aaaa.jsonl")
+	put(t, claude, jline(obj{"type": "assistant", "uuid": "o1", "timestamp": "1780000000", "cwd": h.app, "sessionId": "88888888-aaaa",
+		"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": "o1", "name": "Bash", "input": obj{"command": "npm test"}}}}})+"\n")
+	codex := filepath.Join(h.home, ".codex", "sessions", "2026", "06", "01", "rollout-old.jsonl")
+	put(t, codex, strings.Join([]string{
+		fmt.Sprintf(`{"timestamp":"1780000000","type":"session_meta","payload":%s}`, jline(obj{"id": "s8", "cwd": h.app, "source": "cli"})),
+		fmt.Sprintf(`{"timestamp":"1780000001","type":"event_msg","payload":%s}`, jline(obj{"type": "item_completed", "thread_id": "s8", "item": obj{"type": "CommandExecution", "id": "u8", "status": "completed", "command": []string{"npm", "test"}, "cwd": h.app}})),
+	}, "\n")+"\n")
+	for _, p := range []string{claude, codex} {
+		if err := os.Chtimes(p, oldTime, oldTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustContain(t, out, `remove "Read(~/notes/**)"`, "prefix_rule")
+	_, scan, _ := run(t, "", "scan")
+	mustNotContain(t, scan, "no timestamp")
+}
+
+// A plain resume appends to the old transcript: its first lines are old and dated, the
+// new calls have no readable timestamp, and the file was just written. The kind reads
+// unknown.
+func TestResumedTranscriptWithUndatedCallsReadsUnknown(t *testing.T) {
+	h := newHome(t)
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "99999999-aaaa.jsonl")
+	call := func(when, id string) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "99999999-aaaa",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": id, "name": "Bash", "input": obj{"command": "npm test"}}}}})
+	}
+	put(t, tr, call("2026-06-01T10:00:00Z", "r1")+"\n"+call("1790000000", "r2")+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustNotContain(t, out, `remove "Bash(`)
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold Bash commands with no timestamp")
+}
+
+// Each call is judged by its own time. Dated commands followed by a record whose
+// timestamp cannot be read leave the Codex command rules measured.
+func TestCodexDatedCommandsWithAnUnreadableLastRecordStayMeasured(t *testing.T) {
+	h := newHome(t)
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "06", "rollout-dated.jsonl"), strings.Join([]string{
+		rec("2026-10-02T10:00:00.000Z", "session_meta", obj{"id": "s7", "cwd": h.app, "source": "cli"}),
+		rec("2026-10-02T10:00:01.000Z", "event_msg", obj{"type": "item_completed", "thread_id": "s7", "item": obj{"type": "CommandExecution", "id": "u7", "status": "completed", "command": []string{"git", "push"}, "cwd": h.app}}),
+		rec("not a time", "event_msg", obj{"type": "future_item"}),
+	}, "\n")+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustContain(t, out, "remove prefix_rule curl")
+	mustNotContain(t, out, "remove prefix_rule git push")
+	_, scan, _ := run(t, "", "scan")
+	mustNotContain(t, scan, "no timestamp")
+}
+
+// One undated Read makes only the file-tool rules unknown. Bash rules stay measured.
+func TestUndatedFileCallLeavesBashMeasured(t *testing.T) {
+	h := newHome(t)
+	tr := filepath.Join(h.home, ".claude", "projects", "-work-app", "99999999-bbbb.jsonl")
+	use := func(when, id, name string, in obj) string {
+		return jline(obj{"type": "assistant", "uuid": id, "timestamp": when, "cwd": h.app, "sessionId": "99999999-bbbb",
+			"message": obj{"role": "assistant", "content": []any{obj{"type": "tool_use", "id": id, "name": name, "input": in}}}})
+	}
+	put(t, tr, use("2026-10-02T10:00:00Z", "b1", "Bash", obj{"command": "ls"})+"\n"+use("1790000000", "b2", "Read", obj{"file_path": filepath.Join(h.home, "x.txt")})+"\n")
+	_, out, _ := run(t, "", "revoke", "--unused", "--dry-run")
+	mustContain(t, out, `remove "Bash(git push:*)"`)
+	mustNotContain(t, out, `remove "Read(`)
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold file reads and edits with no timestamp")
+	mustNotContain(t, scan, "hold Bash commands with no timestamp")
+}
+
+// Only undated Codex sessions are in the window, so no command is recognized either. The
+// note names the real cause: commands with no timestamp, not commands grants does not know.
+func TestUndatedCodexSessionsNameTheRightNote(t *testing.T) {
+	h := newHome(t)
+	if err := os.Remove(filepath.Join(h.home, ".codex", "sessions", "2026", "06", "01", "rollout-a.jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	rec := func(when, typ string, payload obj) string {
+		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
+	}
+	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "06", "rollout-undated.jsonl"), strings.Join([]string{
+		rec("1790000000", "session_meta", obj{"id": "s6", "cwd": h.app, "source": "cli"}),
+		rec("1790000001", "event_msg", obj{"type": "item_completed", "thread_id": "s6", "item": obj{"type": "CommandExecution", "id": "u6", "status": "completed", "command": []string{"npm", "test"}, "cwd": h.app}}),
+	}, "\n")+"\n")
+	_, scan, _ := run(t, "", "scan")
+	mustContain(t, scan, "hold commands with no timestamp")
+	mustNotContain(t, scan, "hold no commands that grants recognizes")
+}

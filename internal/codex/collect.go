@@ -77,6 +77,8 @@ type collector struct {
 	files         []ruleFile
 	noCommands    bool     // the unused window has sessions but no recognized command
 	noCommandsHit bool     // a rule was left unmeasured for that reason
+	undated       bool     // a command has no readable timestamp, in a rollout written inside the window
+	undatedHit    bool     // a rule was left unmeasured for that reason
 	blocked       []string // trusted folders whose rules folder macOS would not let us read
 	sessions      []session
 	snaps         []snap
@@ -290,24 +292,42 @@ func (c *collector) readSessions(opt scan.Options) {
 // it would read "never used" for rules in daily use.
 func (c *collector) checkRecognized() {
 	cutoff := c.env.Now.Add(-c.env.UnusedAfter).Unix()
-	sessions := 0
+	sessions, recognized := 0, false
 	for i := range c.sessions {
 		f := &c.sessions[i].F
-		if f.End.Unix() < cutoff {
+		// A rollout with a command that has no readable timestamp may be as recent as any,
+		// so it counts as a session in the window, unless the file was last written before
+		// the window. That command has no time, so it is not recognized as recent.
+		undated := false
+		if modifiedSince(c.sessions[i].Path, cutoff) {
+			for _, u := range f.Usage {
+				if u.Last == 0 {
+					undated = true
+					break
+				}
+			}
+		}
+		if undated {
+			c.undated = true
+		}
+		if f.End.Unix() < cutoff && !undated {
 			continue
 		}
 		sessions++
 		for _, u := range f.Usage {
 			if u.Last > cutoff { // the same boundary as unused() in core
-				return
+				recognized = true
 			}
 		}
 	}
-	c.noCommands = sessions > 0
+	c.noCommands = sessions > 0 && !recognized
 }
 
 // noteDrift adds the note when command rules were left unmeasured.
 func (c *collector) noteDrift() {
+	if c.undatedHit {
+		c.note("warn", "Some Codex session files hold commands with no timestamp that grants can read, so use of command rules is not measured. Codex's session format may have changed.")
+	}
 	if c.noCommandsHit {
 		c.note("warn", "Codex sessions from the last %d days hold no commands that grants recognizes, so use of command rules is not measured. Codex's session format may have changed.", int(c.env.UnusedAfter.Hours()/24))
 	}
@@ -530,6 +550,10 @@ func (c *collector) ruleUsage(pattern [][]string, folder string, after time.Time
 	keys := match.CodexPatternKeys(pattern)
 	if len(keys) == 0 || len(pattern) > match.MaxPrefix {
 		return u // long patterns are only counted on exact runs, so we cannot measure them
+	}
+	if c.undated {
+		c.undatedHit = true // some commands have no time, so no count is certain
+		return u
 	}
 	if c.noCommands {
 		c.noCommandsHit = true
@@ -841,4 +865,11 @@ func withoutCompressedTwins(files []string) []string {
 		out = append(out, f)
 	}
 	return out
+}
+
+// modifiedSince reports whether a file was last written at or after the unix time cutoff.
+// A file that cannot be examined counts as written inside the window.
+func modifiedSince(path string, cutoff int64) bool {
+	info, err := os.Stat(path)
+	return err != nil || info.ModTime().Unix() >= cutoff
 }
