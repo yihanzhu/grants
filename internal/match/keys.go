@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"path"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -108,6 +109,19 @@ func ClaudeToolFamily(name string) string {
 		return "files"
 	}
 	return ""
+}
+
+// ClaudeFileTools lists the Claude Code tools of the "files" family, in a fixed order.
+func ClaudeFileTools() []string {
+	var names []string
+	for n := range readTools {
+		names = append(names, n)
+	}
+	for n := range editTools {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // ClaudeToolUse describes one Claude Code tool call with the fields usage needs.

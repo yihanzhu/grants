@@ -78,7 +78,7 @@ func (c *collector) countable(f *TranscriptFacts, project string, after time.Tim
 func (c *collector) checkRecognized() {
 	cutoff := c.env.Now.Add(-c.env.UnusedAfter).Unix()
 	bash, files := match.ToolKey("Bash"), map[match.Key]bool{}
-	for _, n := range []string{"Read", "Glob", "Grep", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit"} {
+	for _, n := range match.ClaudeFileTools() {
 		files[match.ToolKey(n)] = true
 	}
 	c.drift = driftState{seenTool: map[string]bool{}, seenDetail: map[string]bool{}, hit: map[string]bool{}}
