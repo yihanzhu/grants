@@ -21,10 +21,10 @@ commits=$(git rev-list "$@")
 bad=0
 check() {
   case "$3" in
-    *@*@*) echo "commit $1 has the $2 email with more than one @; use a GitHub noreply address" >&2; bad=1 ;;
-    *[[:space:]]*) echo "commit $1 has a $2 email with whitespace; use a GitHub noreply address" >&2; bad=1 ;;
+    *@*@*) echo "commit $1: the $2 email has more than one @; use a GitHub noreply address" >&2; bad=1 ;;
+    *[[:space:]]*) echo "commit $1: the $2 email has whitespace; use a GitHub noreply address" >&2; bad=1 ;;
     *@users.noreply.github.com | noreply@github.com) ;;
-    *) echo "commit $1 has a $2 email that is not a GitHub noreply address" >&2; bad=1 ;;
+    *) echo "commit $1: the $2 email is not a GitHub noreply address" >&2; bad=1 ;;
   esac
 }
 
