@@ -947,8 +947,10 @@ func TestRevokeJournalTimeIsTheCommandStart(t *testing.T) {
 }
 
 // README promises that the saved state holds no conversation text and only short
-// excerpts of commands and justifications. Plant unique markers in everything a session
-// holds, run grants and a revoke, and read every file in the state folder.
+// excerpts of commands and justifications. Plant unique markers in the places a session
+// holds text (the Claude and Codex user messages, assistant text, tool output, a command
+// and a justification), run grants and a revoke, and read every file in the state folder
+// except the settings backups.
 func TestStateFolderHoldsNoConversationText(t *testing.T) {
 	h := newHome(t)
 	const (
@@ -956,12 +958,14 @@ func TestStateFolderHoldsNoConversationText(t *testing.T) {
 		inCodexUser, inCodexText      = "zqmarkcodexuser7", "zqmarkcodextext7"
 		inCodexOutput                 = "zqmarkcodexout7"
 		lateCommand, lateJustify      = "zqmarklatecmd7", "zqmarklatejust7"
-		earlyCommand                  = "zqmarkearlycmd7"  // inside the excerpt: proves the check can see the state
-		earlyJustify                  = "zqmarkearlyjust7" // the same for the Codex justification
+		codexCmd, lateCodexCmd        = "zqmarkcodexcmd7", "zqmarklatecodexcmd7" // the Codex command is never stored
+		earlyCommand                  = "zqmarkearlycmd7"                        // inside the excerpt: proves the check can see the state
+		earlyJustify                  = "zqmarkearlyjust7"                       // the same for the Codex justification
 	)
-	// Each forbidden marker starts after the promised excerpt (120 characters of a command,
-	// 160 of a justification) even once the credential in front of it is cut down to
-	// "[redacted]", which is why the padding also counts the credential's length.
+	// Each late marker starts after the promised excerpt (120 characters of a command,
+	// 160 of a justification). The padding is longer than the limit by the credential's
+	// length, so the marker stays past the limit even if the credential shrinks to
+	// "[redacted]" before the cut.
 	token := "ghp_" + strings.Repeat("a1B2", 9)
 	cmdPad := strings.Repeat("x", 120+len(token))
 	justPad := strings.Repeat("x", 160+len(token))
@@ -987,7 +991,7 @@ func TestStateFolderHoldsNoConversationText(t *testing.T) {
 	rec2 := func(when, typ string, payload obj) string {
 		return fmt.Sprintf(`{"timestamp":%s,"type":%s,"payload":%s}`, jstr(when), jstr(typ), jline(payload))
 	}
-	args, _ := json.Marshal(obj{"cmd": "make deploy", "sandbox_permissions": "require_escalated", "prefix_rule": []string{"make", "deploy"},
+	args, _ := json.Marshal(obj{"cmd": "make deploy " + codexCmd + " " + cmdPad + lateCodexCmd, "sandbox_permissions": "require_escalated", "prefix_rule": []string{"make", "deploy"},
 		"justification": "needed to ship " + earlyJustify + " " + token + " " + justPad + lateJustify})
 	put(t, filepath.Join(h.home, ".codex", "sessions", "2026", "10", "04", "rollout-b.jsonl"), strings.Join([]string{
 		rec2("2026-10-04T10:00:00.000Z", "session_meta", obj{"id": "s2", "cwd": h.app, "source": "cli"}),
@@ -1047,7 +1051,7 @@ func TestStateFolderHoldsNoConversationText(t *testing.T) {
 	if strings.Contains(all, "ghp_") || strings.Contains(all, token[4:]) {
 		t.Error("the saved state holds a credential from inside an excerpt")
 	}
-	for _, marker := range []string{inUser, inAssistant, inOutput, inCodexUser, inCodexText, inCodexOutput, lateCommand, lateJustify} {
+	for _, marker := range []string{inUser, inAssistant, inOutput, inCodexUser, inCodexText, inCodexOutput, lateCommand, lateJustify, codexCmd, lateCodexCmd} {
 		if strings.Contains(all, marker) {
 			t.Errorf("the saved state holds %q", marker)
 		}
