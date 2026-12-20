@@ -41,7 +41,7 @@ jobs:
           elif [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
             revs=("$BEFORE..$GITHUB_SHA")
           elif [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
-            revs=("$GITHUB_SHA^!")
+            revs=("$GITHUB_SHA") # the whole history of the default branch
           else
             # A new branch, or a force push that dropped the old tip: check every commit
             # that is not on the default branch.
