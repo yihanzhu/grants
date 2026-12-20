@@ -56,7 +56,7 @@ func revokeRule(g model.Grant, src []byte) ([]byte, string, error) {
 	if n == 0 {
 		return nil, "", fmt.Errorf("codex: rule %q is no longer in its rules file", PatternDisplay(g.Pattern))
 	}
-	return out, fmt.Sprintf("remove prefix_rule %s", shorten(risk.Redact(PatternDisplay(g.Pattern)), 80)), nil
+	return out, fmt.Sprintf("remove prefix_rule %s", risk.Excerpt(PatternDisplay(g.Pattern), 80)), nil
 }
 
 func revokeTrust(g model.Grant, doc []byte) ([]byte, string, error) {

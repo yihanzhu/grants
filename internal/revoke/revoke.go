@@ -150,7 +150,7 @@ func check(g model.Grant) error {
 }
 
 func describe(g model.Grant) string {
-	return fmt.Sprintf("grant %s (%s)", g.ID, clip(risk.Redact(g.Value), 60))
+	return fmt.Sprintf("grant %s (%s)", g.ID, risk.Excerpt(g.Value, 60))
 }
 
 func revokeDoc(env model.Env, g model.Grant, doc []byte) ([]byte, string, error) {
@@ -267,13 +267,5 @@ func span(x, y string) (string, string) {
 // tidy trims a diff line, hides secrets, and keeps it short.
 func tidy(l string) string {
 	l = strings.TrimRight(strings.TrimSpace(l), "\r")
-	return clip(risk.Redact(l), 140)
-}
-
-func clip(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
-	}
-	return string(r[:n-1]) + "…"
+	return risk.Excerpt(l, 140)
 }

@@ -87,3 +87,33 @@ func TestRedactLeavesNoSecret(t *testing.T) {
 		}
 	}
 }
+
+func TestExcerpt(t *testing.T) {
+	cases := []struct {
+		name, in string
+		n        int
+		want     string
+	}{
+		{"short", "git status", 20, "git status"},
+		{"exact", "abcde", 5, "abcde"},
+		{"cut", "abcdefgh", 5, "abcd…"},
+		{"runes", "héllo wörld", 6, "héllo…"},
+		{"redacts", "curl -H 'Authorization: Bearer abcdef123456' x", 100, "curl -H 'Authorization: [redacted]' x"},
+	}
+	for _, c := range cases {
+		if got := Excerpt(c.in, c.n); got != c.want {
+			t.Errorf("%s: Excerpt = %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A credential that straddles the cut must not leave a piece behind, wherever the cut falls.
+func TestExcerptHidesCredentialAcrossTheCut(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a1B2", 9)
+	text := "echo " + token + " done"
+	for n := 1; n <= len(text); n++ {
+		if got := Excerpt(text, n); strings.Contains(got, "ghp_") {
+			t.Fatalf("n=%d: excerpt %q keeps part of the token", n, got)
+		}
+	}
+}
