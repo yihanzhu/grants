@@ -117,3 +117,18 @@ func TestExcerptHidesCredentialAcrossTheCut(t *testing.T) {
 		}
 	}
 }
+
+// Folding white space before redacting could change what Redact sees.
+func TestOneLineRedactsBeforeFolding(t *testing.T) {
+	in := "password=\"abc12345\n$HOME\" and more"
+	got := OneLine(in, 100)
+	if strings.Contains(got, "abc12345") || strings.Contains(got, "\n") {
+		t.Errorf("OneLine = %q", got)
+	}
+	if got := OneLine("a \n\t b  c", 100); got != "a b c" {
+		t.Errorf("fold = %q", got)
+	}
+	if got := OneLine("abcdefgh", 5); got != "abcd…" {
+		t.Errorf("cut = %q", got)
+	}
+}

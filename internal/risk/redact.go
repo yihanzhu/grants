@@ -40,7 +40,16 @@ var (
 // it cuts. Redacting first matters: a credential cut in the middle can be too short for
 // Redact to recognize. Use Excerpt for any text that is stored or shown in part.
 func Excerpt(s string, n int) string {
-	s = Redact(s)
+	return cut(Redact(s), n)
+}
+
+// OneLine is Excerpt for text shown on one line. It redacts first, then folds every run
+// of white space into one space, then cuts. Folding first could change what Redact sees.
+func OneLine(s string, n int) string {
+	return cut(strings.Join(strings.Fields(Redact(s)), " "), n)
+}
+
+func cut(s string, n int) string {
 	r := []rune(s)
 	if len(r) <= n {
 		return s

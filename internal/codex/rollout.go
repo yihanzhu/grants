@@ -378,7 +378,7 @@ func (x *extractor) functionCall(b []byte) {
 	var prefix []string
 	if json.Unmarshal(a.PrefixRule, &prefix) == nil && len(prefix) > 0 && len(x.escs) < maxEscalations {
 		pc.esc = len(x.escs)
-		x.escs = append(x.escs, Escalation{T: t, Prefix: normTokens(prefix), Justification: risk.Excerpt(strings.Join(strings.Fields(a.Justification), " "), maxJustification)})
+		x.escs = append(x.escs, Escalation{T: t, Prefix: normTokens(prefix), Justification: risk.OneLine(a.Justification, maxJustification)})
 	}
 	if p.CallID == "" {
 		// No id to match the output with; assume it ran.

@@ -210,7 +210,8 @@ func diff(before, after []byte) []string {
 	// A file kept on one line has the whole file in a single changed line. Show only
 	// the span that differs.
 	if len(rem) == 1 && len(add) == 1 && (len(rem[0]) > 120 || len(add[0]) > 120) {
-		rem[0], add[0] = span(rem[0], add[0])
+		// Redact before cutting, so a credential next to the change is not cut in two.
+		rem[0], add[0] = span(risk.Redact(rem[0]), risk.Redact(add[0]))
 	}
 	var out []string
 	for _, l := range rem {
