@@ -18,3 +18,33 @@ jobs:
           go-version-file: go.mod
       - name: check
         run: scripts/check.sh
+
+  commit-emails:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+      - name: commit emails are GitHub noreply addresses
+        env:
+          BEFORE: ${{ github.event.before }}
+          DELETED: ${{ github.event.deleted }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ -n "$BASE" ]; then
+            revs=("$BASE..$HEAD")
+          elif [ "$DELETED" = "true" ] || [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            echo "no new commits: a deleted branch or a tag"
+            exit 0
+          elif [ -n "$BEFORE" ] && ! [[ "$BEFORE" =~ ^0+$ ]] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            revs=("$BEFORE..$GITHUB_SHA")
+          elif [ "$GITHUB_REF_NAME" = "$DEFAULT_BRANCH" ]; then
+            revs=("$GITHUB_SHA") # the whole history of the default branch
+          else
+            # A new branch, or a force push that dropped the old tip: check every commit
+            # that is not on the default branch.
+            revs=("$GITHUB_SHA" "^refs/remotes/origin/$DEFAULT_BRANCH")
+          fi
+          scripts/check-commit-emails.sh "${revs[@]}"
