@@ -42,7 +42,7 @@ func TestMain(m *testing.M) {
 func TestEnvironmentIsIsolated(t *testing.T) {
 	for _, k := range []string{"HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GRANTS_STATE_DIR"} {
 		v := os.Getenv(k)
-		if rel, err := filepath.Rel(isolatedRoot, v); err != nil || rel == ".." || len(rel) > 2 && rel[:3] == "../" {
+		if rel, err := filepath.Rel(isolatedRoot, v); err != nil || !filepath.IsLocal(rel) {
 			t.Errorf("%s = %q, want a folder inside %q", k, v, isolatedRoot)
 		}
 	}
